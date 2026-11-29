@@ -989,7 +989,7 @@ window.__ModuleLoader__.load({
       .strata-primary:disabled,.strata-secondary:disabled{opacity:.5;cursor:default}
       .strata-note{color:var(--dsw-alias-label-tertiary);font-size:11px;margin-left:auto}
       .strata-ok{color:var(--dsw-alias-state-success-primary);font-size:12px}
-      .strata-error{color:var(--dsw-alias-label-error);font-size:12px;margin:0}
+      .strata-error{color:var(--dsw-alias-state-error-primary);font-size:12px;margin:0}
     `
 
     function apply(ctx) {
