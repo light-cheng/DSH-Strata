@@ -75,6 +75,15 @@ DSH-Mem0 这边：不用改。可选：召回结果没变时不要改动 `mem0:r
    - Strata 的折叠提醒追加在 `agent/pre-step` 的 `decision.messages` 末尾，来源 `source.form === "notice"`；`form: "notice"` 是对 Slate 的稳定约定（`kind` 不在约定里），要改先通知 Slate。
 5. **Strata 的记账：** 系统提示段和最新快照都算「保护层」，`strata_status` 和浮标的占用数字里都包含；stale 单独列出。
 
+### 2.1 设置页「联动」卡片
+
+三边共用规格：DSH-Slate `.scratch/family-card-spec/SPEC.md`（用户 2026-12-03 定稿）。Strata 这边：
+
+- 判定逻辑 `lib/family.js` 从 DSH-Slate 整份拷贝（来源提交和 sha256 见 `scripts/family-js.md`），Strata 的契约表在 `lib/strata-family.js`。
+- Slate、Mem0 两行都是「我提供」：Strata 自己提供了 `strataBudget`，且 loader 里有对方的包、没停用，就算「已联动」，detail 是 `strataBudget.version`（现在是 `v2`）。停用、没装、读不到 loader 都算「未安装」。
+- 服务端算好，经只读路由 `GET /dsh-strata/gui/family` 给设置页；读不到时返回 503，页面不显示这张卡片。
+- 诊断块（`/strata detail` 和 `dshDiagnosisStrata`）末尾多两个字段：`x.family_slate`、`x.family_mem0`，值只取 `linked.v1`、`linked.v2`、`installed.old|new|off|error`、`absent`。读不到时这两个字段不写。
+
 ## 3. 记忆捕获和压缩的先后顺序
 
 分析结论：**Mem0 存的是原文，不受 Strata 影响。**

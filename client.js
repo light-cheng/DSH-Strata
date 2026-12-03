@@ -17,6 +17,7 @@ window.__ModuleLoader__.load({
     const STATUS_PATH = 'dsh-strata/gui/status'
     const INTRO_ACK_PATH = 'dsh-strata/gui/intro-ack'
     const RESET_ACK_PATH = 'dsh-strata/gui/reset-ack'
+    const FAMILY_PATH = 'dsh-strata/gui/family'
     const POLL_MS = 2000
     /** An event older than this when first seen is shown as text only, without animation. */
     const FRESH_MS = 15000
@@ -721,6 +722,17 @@ window.__ModuleLoader__.load({
       linesOrder: 'The force line must be at or above the auto-fold line, and the target below the auto-fold line.',
       readOnly: 'This profile’s configuration is read-only here.',
       loading: 'Loading…',
+      family: 'Works with',
+      familyLinked: 'Linked',
+      familyInstalled: 'Installed',
+      familyAbsent: 'Not installed',
+      familySlateLinkedV1: 'Slate’s board shows each session’s context usage, and its reminders give way to Strata’s fold reminders',
+      familySlateLinkedV2: 'Slate’s board shows each session’s context usage, its reminders give way to Strata’s fold reminders, and sessions are reminded to write a hand-off before they fold',
+      familySlateInstalled: 'this Slate can’t work with Strata yet; it links once updated',
+      familySlateAbsent: 'install it to see each session’s context usage on its board',
+      familyMem0Linked: 'Mem0’s recall shrinks as the context fills up',
+      familyMem0Installed: 'this Mem0 can’t work with Strata yet; it links once updated',
+      familyMem0Absent: 'with it installed, memory recall shrinks as the context fills up',
     }
     const settingsZh = {
       title: 'Strata 设置',
@@ -774,6 +786,17 @@ window.__ModuleLoader__.load({
       linesOrder: '强制折叠线不能低于自动折叠线，折叠目标要低于自动折叠线。',
       readOnly: '这个 profile 的配置在这里是只读的。',
       loading: '正在加载…',
+      family: '联动',
+      familyLinked: '已联动',
+      familyInstalled: '已安装',
+      familyAbsent: '未安装',
+      familySlateLinkedV1: 'Slate 看板显示每个会话的上下文用量，它的提醒会给 Strata 的折叠提醒让路',
+      familySlateLinkedV2: 'Slate 看板显示每个会话的上下文用量，它的提醒会给 Strata 的折叠提醒让路，快到折叠线时还会提醒写交接',
+      familySlateInstalled: 'Slate 这一版还不能和 Strata 联动，更新后自动联动',
+      familySlateAbsent: '安装后在看板上看每个会话的上下文用量',
+      familyMem0Linked: 'Mem0 的召回会随上下文用量自动缩减',
+      familyMem0Installed: 'Mem0 这一版还不能和 Strata 联动，更新后自动联动',
+      familyMem0Absent: '安装后，记忆召回会随上下文用量自动缩减',
     }
 
     function normalise(value) {
@@ -828,6 +851,74 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // "Works with" card (family spec §2–§3): read-only, three states, no switches.
+    const FAMILY = [
+      { key: 'slate', name: 'DSH-Slate', prefix: 'familySlate' },
+      { key: 'mem0', name: 'DSH-Mem0', prefix: 'familyMem0' },
+    ]
+    const FAMILY_STATES = { linked: 'familyLinked', installed: 'familyInstalled', absent: 'familyAbsent' }
+
+    /** The rows the server sent, or null when they are not usable (the card is then hidden). */
+    function familyRows(payload) {
+      if (!payload || typeof payload !== 'object') return null
+      const rows = {}
+      for (const { key } of FAMILY) {
+        const row = payload[key]
+        if (!row || !FAMILY_STATES[row.state]) return null
+        rows[key] = { state: row.state, detail: typeof row.detail === 'string' ? row.detail : '' }
+      }
+      return rows
+    }
+
+    /** Sentence key for one row: Slate's linked sentence depends on Strata's contract version (v1 / v2+). */
+    function familyTextKey(prefix, row) {
+      if (row.state === 'absent') return `${prefix}Absent`
+      if (row.state === 'installed') return `${prefix}Installed`
+      if (prefix === 'familySlate') return row.detail === 'v1' ? 'familySlateLinkedV1' : 'familySlateLinkedV2'
+      return `${prefix}Linked`
+    }
+
+    async function fetchFamily() {
+      const controller = typeof AbortController === 'function' ? new AbortController() : null
+      const timer = controller ? setTimeout(() => controller.abort(), POLL_TIMEOUT_MS) : null
+      try {
+        const response = await fetch(new URL(FAMILY_PATH, document.baseURI).toString(), { credentials: 'same-origin', headers: { accept: 'application/json' }, signal: controller?.signal })
+        if (!response.ok) return null
+        return familyRows(await response.json())
+      } catch {
+        return null
+      } finally {
+        if (timer) clearTimeout(timer)
+      }
+    }
+
+    function FamilyCard({ t, rows }) {
+      if (!rows) return null
+      return h(
+        'section',
+        { className: 'strata-card strata-section', 'data-strata-family-card': true },
+        h('h4', { className: 'strata-section-title' }, t('family')),
+        h(
+          'ul',
+          { className: 'strata-family' },
+          FAMILY.map(({ key, name, prefix }) => {
+            const row = rows[key]
+            return h(
+              'li',
+              { key, className: 'strata-family-row', 'data-strata-family': key, 'data-state': row.state, 'data-detail': row.detail || undefined },
+              h('span', { className: 'strata-family-name' }, name),
+              h(
+                'span',
+                { className: 'strata-family-status' },
+                h('span', { className: 'strata-family-state', 'data-state': row.state }, t(FAMILY_STATES[row.state])),
+                ` · ${t(familyTextKey(prefix, row))}`,
+              ),
+            )
+          }),
+        ),
+      )
+    }
+
     function SettingsPage({ ctx, t }) {
       const form = ctx.configForms.get(ENTRY_ID)
       const [snapshot, setSnapshot] = useState(() => form.getSnapshot())
@@ -835,6 +926,18 @@ window.__ModuleLoader__.load({
       const [initial, setInitial] = useState(null)
       const [state, setState] = useState({ phase: 'idle', message: '' })
       const [confirmReset, setConfirmReset] = useState(false)
+      const [family, setFamily] = useState(null)
+
+      // Read once when the page opens; the host reloads plugins after an install or removal.
+      useEffect(() => {
+        let live = true
+        void fetchFamily().then((rows) => {
+          if (live) setFamily(rows)
+        })
+        return () => {
+          live = false
+        }
+      }, [])
 
       useEffect(() => form.subscribe(() => setSnapshot(form.getSnapshot())), [form])
       useEffect(() => {
@@ -941,6 +1044,7 @@ window.__ModuleLoader__.load({
           h(SField, { label: t('archiveDir'), hint: t('archiveDirHint') }, h('input', { className: 'strata-input', type: 'text', value: draft.archiveDir, placeholder: t('archiveDirPlaceholder'), disabled: !writable, onChange: (event) => set('archiveDir')(event.target.value) })),
           h('div', { className: 'strata-grid' }, number('archiveMaxMB'), number('archiveKeepDays')),
         ),
+        h(FamilyCard, { t, rows: family }),
         h(
           'div',
           { className: 'strata-actions' },
@@ -990,6 +1094,12 @@ window.__ModuleLoader__.load({
       .strata-note{color:var(--dsw-alias-label-tertiary);font-size:11px;margin-left:auto}
       .strata-ok{color:var(--dsw-alias-state-success-primary);font-size:12px}
       .strata-error{color:var(--dsw-alias-state-error-primary);font-size:12px;margin:0}
+      .strata-family{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+      .strata-family-row{display:grid;grid-template-columns:84px minmax(0,1fr);column-gap:12px;align-items:baseline;font-size:12px}
+      .strata-family-name{font-weight:500;color:var(--dsw-alias-label-primary);white-space:nowrap}
+      .strata-family-status{color:var(--dsw-alias-label-tertiary);min-width:0}
+      .strata-family-state{color:var(--dsw-alias-label-secondary);font-weight:500}
+      .strata-family-state[data-state="linked"]{color:var(--dsw-alias-label-primary);font-weight:600}
     `
 
     function apply(ctx) {
@@ -1035,6 +1145,6 @@ window.__ModuleLoader__.load({
       )
     }
 
-    return { inject: ['slots', 'locale'], apply, __test: { pickEvent, eventLabel, eventSentence, kTokens, observe, pushRecent, startDwell, pauseDwell, resumeDwell, dwellActive, dockState, resetLine, resetOnEnter, SHOW_MS, RECENT_MAX, en, zh, settingsEn, settingsZh, normalise, draftProblem, saveOps, resetOps, DEFAULTS } }
+    return { inject: ['slots', 'locale'], apply, __test: { pickEvent, eventLabel, eventSentence, kTokens, observe, pushRecent, startDwell, pauseDwell, resumeDwell, dwellActive, dockState, resetLine, resetOnEnter, SHOW_MS, RECENT_MAX, en, zh, settingsEn, settingsZh, normalise, draftProblem, saveOps, resetOps, DEFAULTS, familyRows, familyTextKey, FamilyCard, FAMILY } }
   },
 })
