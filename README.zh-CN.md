@@ -75,11 +75,24 @@ DeepSeek Harness（DSH）的分层、可还原上下文管理插件。
 
 需要 DSH `>=0.2.1-rc.5 <0.3.0` 和 Node `>=22`。支持 Web / Desktop 预设和 headless，不支持 TUI 预设。
 
-从 npm 安装：
+从 npm 安装（日常使用）：
 
 ```bash
 dsh plugin --profile desktop add @lightcheng/dsh-strata
 ```
+
+> **从 0.1–0.2 升级：** 那几个版本的包名是 `@light-cheng/dsh-strata`（只在 GitHub 发布）。请先用 `dsh plugin --profile desktop remove @light-cheng/dsh-strata` 卸掉旧名字；旧包还在时，新包不会接管。
+
+装好后重启 DSH，在新会话里发 `/strata status`，应该显示 `Strata 分层上下文：运行中`（英文界面为 `Strata Context: active`）。
+
+> **请先卸载 `dsh-live-compact` 或 `billion-context`。** 它们替换的是同一行压缩配置。只要装着其中一个，Strata 就不接管：DSH 原版压缩照常运行，并打一条警告。
+
+### 开发者用
+
+下面两种方式用于开发 Strata 本身。日常使用请按上面的方式从 npm 安装。
+
+- `github:` 跟踪 `main` 上未发版的代码。DSH 里的版本号显示成提交号，点「更新」会装上还没发布的改动。
+- `link:` 直接运行你本地的源码。
 
 从 GitHub 安装（装的是当前的 `main`，不经过 npm）：
 
@@ -93,11 +106,12 @@ dsh plugin --profile desktop add github:light-cheng/DSH-Strata
 dsh plugin --profile desktop add link:"$(pwd)"
 ```
 
-> **从 0.1–0.2 升级：** 那几个版本的包名是 `@light-cheng/dsh-strata`（只在 GitHub 发布）。请先用 `dsh plugin --profile desktop remove @light-cheng/dsh-strata` 卸掉旧名字；旧包还在时，新包不会接管。
+如果已经从 GitHub 装了，想换成正式版，先卸掉再从 npm 安装：
 
-装好后重启 DSH，在新会话里发 `/strata status`，应该显示 `Strata 分层上下文：运行中`（英文界面为 `Strata Context: active`）。
-
-> **请先卸载 `dsh-live-compact` 或 `billion-context`。** 它们替换的是同一行压缩配置。只要装着其中一个，Strata 就不接管：DSH 原版压缩照常运行，并打一条警告。
+```bash
+dsh plugin --profile desktop remove @lightcheng/dsh-strata
+dsh plugin --profile desktop add @lightcheng/dsh-strata
+```
 
 ## 设置
 
