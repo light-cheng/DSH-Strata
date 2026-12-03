@@ -54,7 +54,26 @@ DSH-Mem0 这边：不用改。可选：召回结果没变时不要改动 `mem0:r
    - `pressure`、`allowance` 同步返回，不做 I/O，不抛错；
    - Mem0 用 `ctx.get('strataBudget')` 可选地拿，不做硬注入，没装 Strata 时不影响加载；
    - 附带 `countTokens(text)`，和 Strata 阈值用同一个 DSH tokenMeter，Mem0 有就用它裁剪。
-4. **Strata 的记账：** 系统提示段和最新快照都算「保护层」，`strata_status` 和浮标的占用数字里都包含；stale 单独列出。
+4. **v2：`lines(session)`（给 DSH-Slate 的接力提醒用）。** `strataBudget.version === 2`，v1 的 `pressure`、`allowance`、`countTokens` 不变。
+   ```js
+   lines(session) → {
+     autoFoldPct,       // 本会话实际生效的自动折叠线，0–1
+     autoFoldForcePct,  // 本会话实际生效的强制自动折叠线，0–1
+     forcePct,          // 强制落地线，0–1，不随窗口压低（就是设置里的值）
+     nudgeStage,        // false = 压低后两条线贴得太近，没有提醒阶段，此时 autoFoldPct === autoFoldForcePct
+     clamped,           // 是否被 DSH 官方摘要线压低过
+   }
+   ```
+   - 比例的分母是会话窗口，和 `pressure(session).ratio` 相同，可以直接比较。
+   - 数值和 `/strata detail` 显示的是同一份（`foldLines(settings, { window, ...route })`，`lib/settings.js`）：小窗口时两条自动折叠线会压到 DSH 官方摘要线以下 5 个百分点。
+   - 设置是实时读的，设置页改了，下一次调用就跟着变。
+   - 约定同 v1：同步、无 I/O、不抛错。拿不到时逐级退回：
+     1. 找到跟踪这个会话的 Strata 引擎：按它记下的窗口和路由算；
+     2. 找不到：按会话最近一次记录的窗口算（没有路由的 `maxTokens`）；
+     3. 再找不到：返回设置里的值，`clamped: false`，`nudgeStage` 按设置值算。
+   - `pressure().stage` 仍是 `normal` / `tight` / `critical`，不受 v2 影响。
+   - Strata 的折叠提醒追加在 `agent/pre-step` 的 `decision.messages` 末尾，来源 `source.form === "notice"`；`form: "notice"` 是对 Slate 的稳定约定（`kind` 不在约定里），要改先通知 Slate。
+5. **Strata 的记账：** 系统提示段和最新快照都算「保护层」，`strata_status` 和浮标的占用数字里都包含；stale 单独列出。
 
 ## 3. 记忆捕获和压缩的先后顺序
 
