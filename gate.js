@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import { configConflicts, conflictMessage, installedConflicts } from "./lib/conflicts.js";
+import { configConflicts, conflictMessage, installedConflicts, strataLayers } from "./lib/conflicts.js";
 import { registerGuiRoutes } from "./lib/gui-routes.js";
 import { createBudget } from "./lib/budget.js";
 import { pageConfig, setPageConfig, readSettings } from "./lib/settings.js";
@@ -227,7 +227,8 @@ export default class StrataGate {
     if (typeof ctx.inject === "function") {
       ctx.inject(["tokenMeter"], (child) => {
         if (typeof child?.provide !== "function") return;
-        child.provide("strataBudget", createBudget({ tokenMeter: child.get?.("tokenMeter") ?? child.tokenMeter }));
+        // v2 lines(session) finds the session's engine through the cordis store (lib/conflicts.js strataLayers).
+        child.provide("strataBudget", createBudget({ tokenMeter: child.get?.("tokenMeter") ?? child.tokenMeter, layers: () => strataLayers(ctx) }));
       });
     }
   }
