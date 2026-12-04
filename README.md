@@ -75,11 +75,24 @@ Rules: L1 only cuts raw nodes. A fold may cover raw nodes, cards and whole lower
 
 Requires DSH `>=0.2.1-rc.5 <0.3.0` and Node `>=22`. The Web / Desktop presets and headless are supported; the TUI preset is not.
 
-From npm:
+From npm (for everyday use):
 
 ```bash
 dsh plugin --profile desktop add @lightcheng/dsh-strata
 ```
+
+> **Upgrading from 0.1–0.2:** those releases were named `@light-cheng/dsh-strata` (GitHub only). Remove the old name first with `dsh plugin --profile desktop remove @light-cheng/dsh-strata`; while it is installed, the new package does not take over.
+
+Restart DSH after installing, then send `/strata status` in a new session; it should report `Strata Context: active`.
+
+> **Uninstall `dsh-live-compact` or `billion-context` first.** They replace the same compaction rows. While either is installed, Strata does not take over: DSH's stock compaction keeps running and a warning is logged.
+
+### For developers
+
+The two ways below are for working on Strata itself. For everyday use, install from npm as above.
+
+- `github:` tracks the unreleased code on `main`. DSH shows a commit hash as the version, and **Update** installs changes that have not been released yet.
+- `link:` runs your local checkout as it is.
 
 From GitHub (the current `main`, no npm):
 
@@ -93,11 +106,12 @@ From a local checkout:
 dsh plugin --profile desktop add link:"$(pwd)"
 ```
 
-> **Upgrading from 0.1–0.2:** those releases were named `@light-cheng/dsh-strata` (GitHub only). Remove the old name first with `dsh plugin --profile desktop remove @light-cheng/dsh-strata`; while it is installed, the new package does not take over.
+If you installed from GitHub and want the released version, remove it and add the npm package:
 
-Restart DSH after installing, then send `/strata status` in a new session; it should report `Strata Context: active`.
-
-> **Uninstall `dsh-live-compact` or `billion-context` first.** They replace the same compaction rows. While either is installed, Strata does not take over: DSH's stock compaction keeps running and a warning is logged.
+```bash
+dsh plugin --profile desktop remove @lightcheng/dsh-strata
+dsh plugin --profile desktop add @lightcheng/dsh-strata
+```
 
 ## Settings
 
