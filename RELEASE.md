@@ -4,6 +4,29 @@ English is the default; the Chinese version follows below.
 
 ## English
 
+### v0.5.2 — 2026-12-04
+
+0.5.2 adds a **Works with** card to the settings page that shows how Strata pairs with DSH-Slate and DSH-Mem0, gives DSH-Slate what it needs to remind a session to write a hand-off before it folds, and fixes the color of **Save failed**.
+
+Highlights:
+
+- **"Works with" card:** the settings page has a new read-only card after the **Archive** card, with one row each for DSH-Slate and DSH-Mem0. Each row shows one of three states: **Linked** (installed, on, and working with Strata), **Installed** (this version can't work with Strata yet; it links once updated) or **Not installed**, with a sentence on what pairing gives you (for example, Slate's board shows each session's context usage and its reminders give way to Strata's fold reminders; Mem0's recall shrinks as the context fills up). The card has no switches.
+- **Diagnostic info:** the **Diagnostic info (copy)** block at the end of `/strata detail` has two more lines, `x.family_slate` and `x.family_mem0`, with the same state as the card.
+- **Hand-off reminder for DSH-Slate:** Strata now tells other plugins where its automatic fold lines are for a session. DSH-Slate uses this to remind a session to write a hand-off before Strata folds its context.
+
+Also in this release:
+
+- **"Save failed" is red again:** when saving on the settings page fails, the **Save failed** message shows in red again. Before, it used a color the DSH host does not define, so it showed in the normal text color.
+- **Marketplace icon:** the package declares its icon, so plugin listings can show it.
+- **README:** installing from npm is the everyday way; installing with `github:` is now under "For developers", because it installs unreleased code. The README also gives the steps to switch from a GitHub install to npm.
+
+Verification:
+- 235 unit tests pass on Ubuntu, macOS and Windows (Node 22 / 24); `npm run check` passes.
+- "Save failed" color: re-tested by Codex in the UI; in the light theme it shows `rgb(236,19,19)`, the host's `#ec1313`.
+- "Works with" card: tested by Codex in the UI with three setups (Strata only, + Slate, + Mem0), light and dark themes, all pass; the diagnostic block's `x.family_slate` / `x.family_mem0` lines were re-tested and match the card.
+- User test: the user skipped it for this release.
+- Not tested: Windows UI, and the desktop app with a real crash dialog.
+
 ### v0.5.1 — 2026-11-28
 
 0.5.1 makes the status bar quieter and easier to read, warns you when DSH's crash recovery has cleared Strata's settings, and adds a copyable diagnostic block for DSH's "let DSH diagnose".
@@ -141,6 +164,29 @@ Highlights:
 Verification: 32 unit tests pass; real-model runs with DeepSeek V4.1 Flash recovered facts from deleted files through the archive and landed a full T1 → T2 → T3 chain (design §11.10).
 
 ## 简体中文
+
+### v0.5.2 — 2026-12-04
+
+0.5.2 在设置页新增 **联动** 卡片，显示 Strata 和 DSH-Slate、DSH-Mem0 的联动情况；为 DSH-Slate 提供接口，让它在折叠前提醒会话写交接；并修好 **保存失败** 的颜色。
+
+重点：
+
+- **「联动」卡片：** 设置页在 **存档** 卡片之后新增一张只读卡片，DSH-Slate 和 DSH-Mem0 各一行。每行显示三种状态之一：**已联动**（已安装、已启用，并且和 Strata 联动）、**已安装**（这一版还不能和 Strata 联动，更新后自动联动）、**未安装**，并用一句话说明联动后有什么用（例如 Slate 看板显示每个会话的上下文用量，它的提醒会给 Strata 的折叠提醒让路；Mem0 的召回会随上下文用量自动缩减）。卡片上没有开关。
+- **诊断信息：** `/strata detail` 末尾的 **诊断信息（可复制）** 多了两行：`x.family_slate` 和 `x.family_mem0`，状态和卡片一致。
+- **给 DSH-Slate 的交接提醒：** Strata 新增给其他插件的接口，告诉它们某个会话的自动折叠线在哪里。DSH-Slate 用它在 Strata 折叠上下文之前提醒会话写交接。
+
+其他：
+
+- **「保存失败」重新显示成红色：** 设置页保存失败时，**保存失败** 提示重新显示成红色。之前它用了 DSH 宿主没有的颜色变量，显示成普通文字颜色。
+- **插件市场图标：** 包里声明了图标，插件列表可以显示它。
+- **README：** 日常请从 npm 安装；用 `github:` 安装移到了「开发者用」一节，因为它会装上还没发版的代码。README 也写了从 GitHub 安装切换到 npm 的步骤。
+
+验证：
+- 235 个单元测试在 Ubuntu、macOS、Windows（Node 22 / 24）上全部通过；`npm run check` 通过。
+- 「保存失败」的颜色：Codex 界面复测通过，浅色主题下是 `rgb(236,19,19)`，即宿主的 `#ec1313`。
+- 「联动」卡片：Codex 界面实测三种组合（只装 Strata、加装 Slate、加装 Mem0）× 浅色深色主题，全部通过；诊断块里 `x.family_slate` / `x.family_mem0` 两行补测通过，和卡片一致。
+- 用户亲测：用户这一版免测。
+- 没测：Windows 界面，以及桌面版上的真实崩溃对话框。
 
 ### v0.5.1 — 2026-11-28
 
