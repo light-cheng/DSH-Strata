@@ -7,6 +7,7 @@ import { checkSettingsReset, profileDirOf } from "./lib/reset.js";
 import { profileName } from "./lib/state.js";
 import { archiveRootFor, archiveTotals, endedArchives, purgeSessions } from "./lib/archive.js";
 import { createDiagnosisService, DIAGNOSIS_SERVICE, noteConfigConflicts } from "./lib/diagnosis.js";
+import { setFamilySource, strataFamily } from "./lib/strata-family.js";
 
 // The settings page's Config. Loaded apart so a schemastery failure leaves
 // the gate (and every preset's engine) working with built-in defaults.
@@ -221,8 +222,13 @@ export default class StrataGate {
     try {
       ctx.provide(DIAGNOSIS_SERVICE, createDiagnosisService({ version }));
     } catch {}
+    // The settings page's "Works with" card and the two x.family_* diagnosis
+    // facts: read from this context's loader and strataBudget on each call.
+    const family = () => strataFamily(ctx);
+    setFamilySource(family);
+    ctx.effect?.(() => () => setFamilySource(null));
     // Composer dock status (Web / Desktop only; a no-op without a web server).
-    registerGuiRoutes(ctx, version);
+    registerGuiRoutes(ctx, version, { family });
     // Shared token budget for context-injecting plugins (interop §2).
     if (typeof ctx.inject === "function") {
       ctx.inject(["tokenMeter"], (child) => {
