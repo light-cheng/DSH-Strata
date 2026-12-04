@@ -19,6 +19,22 @@ DeepSeek Harness（DSH）的分层、可还原上下文管理插件。
 - **L2 折叠摘要**：模型自己给较早的范围写摘要，摘要还能再折叠（T1 → T2 → T3）。模型不理会提醒时，Strata 自己把最早的内容折成自动摘录。
 - **L3 本地存档**：任何内容被替换之前，原文都先存到本机；`decompress` 和 `search_context` 可以取回。
 
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/dock-zh-dark.png">
+  <img src="assets/screenshots/dock-zh-light.png" width="483" alt="输入框下方的 Strata 状态栏和悬浮卡片">
+</picture>
+</p>
+<p align="center"><em>输入框下方的状态栏和悬浮卡片。</em></p>
+
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/settings-zh-dark.png">
+  <img src="assets/screenshots/settings-zh-light.png" width="600" alt="Strata 设置页：模式、开关、存档和联动卡片">
+</picture>
+</p>
+<p align="center"><em>设置页，最下面是「联动」卡片。</em></p>
+
 ## 功能
 
 - **确定性工具卡片（L1）**：每轮结束时，把最新一段已完成的工具输出换成卡片，卡片保留报错、命令、退出码和存档指针。不调模型，切点之前的字节不变，前缀缓存继续命中。

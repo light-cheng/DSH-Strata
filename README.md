@@ -19,6 +19,22 @@ original text (L0) → tool cards (L1) → model-written folds T1–T3 (L2) → 
 - **L2 folds**: the model writes its own summaries of older ranges, and folds can be folded again (T1 → T2 → T3). When the model ignores the reminders, Strata folds the oldest work itself into an automatic digest.
 - **L3 archive**: every original is saved locally before anything is replaced; `decompress` and `search_context` bring it back.
 
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/dock-en-dark.png">
+  <img src="assets/screenshots/dock-en-light.png" width="505" alt="Strata status bar under the composer, with its hover card">
+</picture>
+</p>
+<p align="center"><em>The status bar under the composer and its hover card.</em></p>
+
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/settings-en-dark.png">
+  <img src="assets/screenshots/settings-en-light.png" width="600" alt="Strata settings page: mode, switches, archive and the Works with card">
+</picture>
+</p>
+<p align="center"><em>The settings page, with the Works with card at the bottom.</em></p>
+
 ## Features
 
 - **Deterministic tool cards (L1)**: at the end of each turn, the newest finished stretch of tool output is replaced by a card that keeps errors, commands, exit codes and archive pointers. No model call; the bytes before the cut stay identical, so the prefix cache keeps hitting.
