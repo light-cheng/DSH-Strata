@@ -1,12 +1,12 @@
-# DSH Strata
+# DSH-Strata
 
 [English](README.md) | **简体中文**
 
 <p align="center"><img src="assets/icon.png" width="96" height="96" alt="Strata Context 图标"></p>
 
-DeepSeek Harness（DSH）的分层、可还原上下文管理插件。
+给 DeepSeek Harness（DSH）使用的分层、可还原上下文管理插件。
 
-仓库：<https://github.com/light-cheng/dsh-strata>
+仓库：<https://github.com/light-cheng/DSH-Strata>
 
 旧上下文不会被直接扔掉。它像沉积层一样一层层往下沉，每一层都能取回：
 

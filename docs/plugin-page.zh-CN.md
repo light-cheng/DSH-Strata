@@ -9,4 +9,4 @@ Strata 分层管理上下文：较早的工具输出切成卡片，较早的范�
 - **兜底：** 分层不够时 DSH 官方摘要照常运行；`strata_status` 和 `/strata` 显示当前状态。
 - **设置：** 本页下方可选"成本优先 / 质量优先 / 自定义"模式、提醒开关和存档选项，保存后立即生效；只读信息看 `/strata detail`。
 
-源码、问题反馈和发布说明：https://github.com/light-cheng/dsh-strata
+源码、问题反馈和发布说明：https://github.com/light-cheng/DSH-Strata

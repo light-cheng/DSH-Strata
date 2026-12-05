@@ -1,4 +1,4 @@
-# DSH Strata
+# DSH-Strata
 
 **English** | [简体中文](README.zh-CN.md)
 
@@ -6,7 +6,7 @@
 
 Layered, restorable context management for DeepSeek Harness (DSH).
 
-Repository: <https://github.com/light-cheng/dsh-strata>
+Repository: <https://github.com/light-cheng/DSH-Strata>
 
 Old context is not thrown away. It sinks through layers, like sediment, and every layer can be brought back:
 
