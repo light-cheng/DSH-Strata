@@ -9,4 +9,4 @@ Strata manages the context in layers: older tool output is cut into cards, older
 - **Fallback:** DSH's official summary still runs when the layers are not enough; `strata_status` and `/strata` show the state.
 - **Settings:** below on this page, pick cost first / quality first / custom, the reminder switch and archive options; changes apply without a restart. Read-only figures are in `/strata detail`.
 
-Source, issues and release notes: https://github.com/light-cheng/dsh-strata
+Source, issues and release notes: https://github.com/light-cheng/DSH-Strata

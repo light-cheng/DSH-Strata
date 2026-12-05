@@ -4,28 +4,44 @@ English is the default; the Chinese version follows below.
 
 ## English
 
+### Publishing
+
+Publishing a GitHub release publishes the package to npm automatically (`.github/workflows/release.yml`, trusted publishing with provenance). The release tag must be `v` + the `package.json` version; a prerelease goes to the `next` dist-tag. If the first prerelease publish fails with a dist-tag error, publish normal releases only.
+
 ### v0.5.2 — 2026-12-04
 
-0.5.2 adds a **Works with** card to the settings page that shows how Strata pairs with DSH-Slate and DSH-Mem0, gives DSH-Slate what it needs to remind a session to write a hand-off before it folds, and fixes the color of **Save failed**.
+A patch release. A new **Works with** card on the settings page shows whether DSH-Slate and DSH-Mem0 are linked. Strata now gives DSH-Slate what it needs to remind a session to write a hand-off before Strata folds its context, and **Save failed** is red again. Nothing to migrate: settings and archives stay as they are.
 
-Highlights:
+#### Upgrading from 0.5.1
 
-- **"Works with" card:** the settings page has a new read-only card after the **Archive** card, with one row each for DSH-Slate and DSH-Mem0. Each row shows one of three states: **Linked** (installed, on, and working with Strata), **Installed** (this version can't work with Strata yet; it links once updated) or **Not installed**, with a sentence on what pairing gives you (for example, Slate's board shows each session's context usage and its reminders give way to Strata's fold reminders; Mem0's recall shrinks as the context fills up). The card has no switches.
-- **Diagnostic info:** the **Diagnostic info (copy)** block at the end of `/strata detail` has two more lines, `x.family_slate` and `x.family_mem0`, with the same state as the card.
-- **Hand-off reminder for DSH-Slate:** Strata now tells other plugins where its automatic fold lines are for a session. DSH-Slate uses this to remind a session to write a hand-off before Strata folds its context.
+1. **Installed from the plugin marketplace:** the update shows up within a day (the marketplace syncs from npm nightly). To get it right away, uninstall Strata Context and install it again. Other installs: update the package as usual and restart DSH if it asks.
+2. **Installed with `github:`:** that way installs unreleased code from `main`. The README's "For developers" section has the steps to switch to the npm package.
 
-Also in this release:
+#### What changes for you
 
-- **"Save failed" is red again:** when saving on the settings page fails, the **Save failed** message shows in red again. Before, it used a color the DSH host does not define, so it showed in the normal text color.
-- **Marketplace icon:** the package declares its icon, so plugin listings can show it.
-- **README:** installing from npm is the everyday way; installing with `github:` is now under "For developers", because it installs unreleased code. The README also gives the steps to switch from a GitHub install to npm.
+**"Works with" card**
 
-Verification:
-- 235 unit tests pass on Ubuntu, macOS and Windows (Node 22 / 24); `npm run check` passes.
-- "Save failed" color: re-tested by Codex in the UI; in the light theme it shows `rgb(236,19,19)`, the host's `#ec1313`.
-- "Works with" card: tested by Codex in the UI with three setups (Strata only, + Slate, + Mem0), light and dark themes, all pass; the diagnostic block's `x.family_slate` / `x.family_mem0` lines were re-tested and match the card.
-- User test: the user skipped it for this release.
-- Not tested: Windows UI, and the desktop app with a real crash dialog.
+- **The settings page has a new read-only card after the Archive card,** with one row each for DSH-Slate and DSH-Mem0. Each row shows **Linked** (installed, on, and working with Strata), **Installed** (this version can't work with Strata yet; it links once updated) or **Not installed**, with a sentence on what pairing gives you (for example, Slate's board shows each session's context usage and its reminders give way to Strata's fold reminders; Mem0's recall shrinks as the context fills up). A plugin turned off in DSH counts as not installed. The card has no switches.
+- **The diagnostic block shows the same state.** The **Diagnostic info (copy)** block at the end of `/strata detail` has two more lines, `x.family_slate` and `x.family_mem0`.
+
+**For DSH-Slate**
+
+- **Hand-off reminder before a fold.** Strata now tells other plugins where its automatic fold lines are for a session. DSH-Slate uses this to remind a session to write a hand-off before Strata folds its context.
+
+**Fixes**
+
+- **"Save failed" is red again.** When saving on the settings page fails, the **Save failed** message used a colour name DSH does not define, so it showed in the normal text colour. It now uses DSH's own.
+
+#### Other changes
+
+- For other plugins: `strataBudget` version 2 adds `lines(session)`, which returns `autoFoldPct`, `autoFoldForcePct`, `forcePct`, `nudgeStage` and `clamped` for that session (the same fold lines `/strata detail` shows; synchronous, no I/O, never throws). Version 1's `pressure`, `allowance` and `countTokens` are unchanged. New read-only route `GET /dsh-strata/gui/family` for the card.
+- Marketplace icon: the package declares its icon, so plugin listings can show it.
+- README: installing from npm is the everyday way; installing with `github:` moved under "For developers", with the steps to switch to npm. The README also has screenshots of the settings page and the status bar, light and dark.
+- Tests only: a check that every `--dsw-*` colour name in the code is one DSH defines.
+
+#### Included PRs
+
+#9 "Save failed" colour and a host colour-name check · #10 marketplace icon · #11 README: `github:` install is for developers · #12 `strataBudget` v2 `lines(session)` · #13 settings "Works with" card · #14 release 0.5.2 and README screenshots
 
 ### v0.5.1 — 2026-11-28
 
@@ -165,28 +181,44 @@ Verification: 32 unit tests pass; real-model runs with DeepSeek V4.1 Flash recov
 
 ## 简体中文
 
+### 如何发布
+
+在 GitHub 上发布 release，就会自动发布到 npm。具体做法是 `.github/workflows/release.yml` 通过 trusted publishing 发布，并附带 provenance。release 的 tag 必须写成 `v` 加上 `package.json` 里的版本号；如果标成 prerelease，就发到 `next` 这个 dist-tag。如果第一次发 prerelease 失败，而且报错和 dist-tag 有关，以后就只发正式版。
+
 ### v0.5.2 — 2026-12-04
 
-0.5.2 在设置页新增 **联动** 卡片，显示 Strata 和 DSH-Slate、DSH-Mem0 的联动情况；为 DSH-Slate 提供接口，让它在折叠前提醒会话写交接；并修好 **保存失败** 的颜色。
+小版本更新。设置页新增「联动」卡片，显示 DSH-Slate 和 DSH-Mem0 是否已联动。Strata 现在为 DSH-Slate 提供接口，让它在 Strata 折叠上下文之前提醒会话写交接；「保存失败」也重新显示成红色。不需要迁移：设置和存档都保持不变。
 
-重点：
+#### 从 0.5.1 升级
 
-- **「联动」卡片：** 设置页在 **存档** 卡片之后新增一张只读卡片，DSH-Slate 和 DSH-Mem0 各一行。每行显示三种状态之一：**已联动**（已安装、已启用，并且和 Strata 联动）、**已安装**（这一版还不能和 Strata 联动，更新后自动联动）、**未安装**，并用一句话说明联动后有什么用（例如 Slate 看板显示每个会话的上下文用量，它的提醒会给 Strata 的折叠提醒让路；Mem0 的召回会随上下文用量自动缩减）。卡片上没有开关。
-- **诊断信息：** `/strata detail` 末尾的 **诊断信息（可复制）** 多了两行：`x.family_slate` 和 `x.family_mem0`，状态和卡片一致。
-- **给 DSH-Slate 的交接提醒：** Strata 新增给其他插件的接口，告诉它们某个会话的自动折叠线在哪里。DSH-Slate 用它在 Strata 折叠上下文之前提醒会话写交接。
+1. **从插件市场安装的：** 一天内会自动出现更新（市场每晚从 npm 同步）。想马上用，可以卸载 Strata Context 后重新安装。其他安装方式：照常更新包，DSH 提示需要重启就重启。
+2. **用 `github:` 安装的：** 这种方式会装上 `main` 上还没发版的代码。README 的「开发者用」一节写了改用 npm 包的步骤。
 
-其他：
+#### 有什么变化
 
-- **「保存失败」重新显示成红色：** 设置页保存失败时，**保存失败** 提示重新显示成红色。之前它用了 DSH 宿主没有的颜色变量，显示成普通文字颜色。
-- **插件市场图标：** 包里声明了图标，插件列表可以显示它。
-- **README：** 日常请从 npm 安装；用 `github:` 安装移到了「开发者用」一节，因为它会装上还没发版的代码。README 也写了从 GitHub 安装切换到 npm 的步骤。
+**「联动」卡片**
 
-验证：
-- 235 个单元测试在 Ubuntu、macOS、Windows（Node 22 / 24）上全部通过；`npm run check` 通过。
-- 「保存失败」的颜色：Codex 界面复测通过，浅色主题下是 `rgb(236,19,19)`，即宿主的 `#ec1313`。
-- 「联动」卡片：Codex 界面实测三种组合（只装 Strata、加装 Slate、加装 Mem0）× 浅色深色主题，全部通过；诊断块里 `x.family_slate` / `x.family_mem0` 两行补测通过，和卡片一致。
-- 用户亲测：用户这一版免测。
-- 没测：Windows 界面，以及桌面版上的真实崩溃对话框。
+- **设置页在「存档」卡片之后新增一张只读卡片**，DSH-Slate 和 DSH-Mem0 各一行。每行显示「已联动」（已安装、已启用，并且和 Strata 联动）、「已安装」（这一版还不能和 Strata 联动，更新后自动联动）或「未安装」，并用一句话说明联动后有什么用（例如 Slate 看板显示每个会话的上下文用量，它的提醒会给 Strata 的折叠提醒让路；Mem0 的召回会随上下文用量自动缩减）。在 DSH 里停用的插件算未安装。卡片上没有开关。
+- **诊断信息显示同样的状态。** `/strata detail` 末尾的「诊断信息（可复制）」多了两行：`x.family_slate` 和 `x.family_mem0`。
+
+**给 DSH-Slate**
+
+- **折叠前的交接提醒。** Strata 新增给其他插件的接口，告诉它们某个会话的自动折叠线在哪里。DSH-Slate 用它在 Strata 折叠上下文之前提醒会话写交接。
+
+**修复**
+
+- **「保存失败」重新显示成红色。** 设置页保存失败时，「保存失败」提示用了一个 DSH 没有定义的颜色变量，显示成普通文字颜色。现在改用 DSH 自己的变量。
+
+#### 其他变化
+
+- 给其他插件：`strataBudget` 第 2 版新增 `lines(session)`，返回该会话的 `autoFoldPct`、`autoFoldForcePct`、`forcePct`、`nudgeStage` 和 `clamped`（和 `/strata detail` 显示的折叠线是同一份；同步、不读写文件、不抛错）。第 1 版的 `pressure`、`allowance`、`countTokens` 不变。新增只读路由 `GET /dsh-strata/gui/family`，供卡片使用。
+- 插件市场图标：包里声明了图标，插件列表可以显示它。
+- README：日常请从 npm 安装；用 `github:` 安装移到了「开发者用」一节，并写了改用 npm 的步骤。README 还加了设置页和状态栏的截图（浅色、深色）。
+- 只涉及测试：检查代码里用到的每个 `--dsw-*` 颜色变量都是 DSH 定义过的。
+
+#### 包含的 PR
+
+#9 「保存失败」的颜色和宿主颜色变量检查 · #10 插件市场图标 · #11 README：`github:` 安装改为开发者用 · #12 `strataBudget` v2 `lines(session)` · #13 设置页「联动」卡片 · #14 发布 0.5.2 和 README 截图
 
 ### v0.5.1 — 2026-11-28
 
