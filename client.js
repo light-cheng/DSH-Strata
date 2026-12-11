@@ -709,10 +709,10 @@ window.__ModuleLoader__.load({
       archiveMaxMBHint: 'Warn in the log and /strata detail when all archives together exceed this. Nothing is deleted. 0 = never warn. Applies immediately.',
       archiveKeepDays: 'Delete archives of ended sessions after (days)',
       archiveKeepDaysHint: '0 = never (default). Above 0, archives of sessions unused for that long are deleted automatically; folds in those sessions then cannot be restored. /strata purge ended cleans up by hand. Applies immediately.',
-      save: 'Save',
+      save: 'Save settings',
       saving: 'Saving…',
       saved: 'Saved',
-      discard: 'Discard changes',
+      discard: 'Discard',
       reset: 'Restore defaults',
       resetConfirm: 'Restore all defaults?',
       resetDone: 'Defaults restored',
@@ -773,14 +773,14 @@ window.__ModuleLoader__.load({
       archiveMaxMBHint: '所有存档加起来超过这个值时，在日志和 /strata detail 里提醒。不会删除任何文件。0 = 不提醒。立即生效。',
       archiveKeepDays: '已结束会话的存档保留天数',
       archiveKeepDaysHint: '0 = 永不删除（默认）。大于 0 时，超过这么多天没用过的会话存档会被自动删除，之后这些会话里的折叠无法再还原。手动清理用 /strata purge ended。立即生效。',
-      save: '保存',
+      save: '保存设置',
       saving: '正在保存…',
       saved: '已保存',
-      discard: '放弃更改',
+      discard: '放弃',
       reset: '恢复默认',
       resetConfirm: '确定恢复全部默认设置？',
       resetDone: '已恢复默认',
-      unsaved: '有未保存的更改',
+      unsaved: '有未保存的修改',
       saveFailed: '保存失败，请刷新页面后重试。',
       invalidNumber: '请输入整数。',
       linesOrder: '强制折叠线不能低于自动折叠线，折叠目标要低于自动折叠线。',
@@ -919,6 +919,20 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /** Floating save bar (same shape as DSH-Mem0's .mem0-savebar): shown while there are unsaved edits or a failed save; read-only never shows it. */
+    function SaveBar({ t, writable, dirty, phase, message, onSave, onDiscard }) {
+      const failed = phase === 'error'
+      if (!writable || (!dirty && !failed)) return null
+      return h(
+        'div',
+        { className: 'strata-savebar', role: 'status' },
+        h('span', { className: `strata-dot${dirty ? ' warn' : ' error'}` }),
+        h('span', { className: failed ? 'strata-error strata-savebar-text' : 'strata-savebar-text' }, failed ? message || t('saveFailed') : t('unsaved')),
+        dirty ? h('button', { type: 'button', className: 'strata-secondary strata-sm', disabled: phase === 'saving', onClick: onDiscard }, t('discard')) : null,
+        dirty ? h('button', { type: 'button', className: 'strata-primary strata-sm', disabled: phase === 'saving', onClick: onSave }, phase === 'saving' ? t('saving') : t('save')) : null,
+      )
+    }
+
     function SettingsPage({ ctx, t }) {
       const form = ctx.configForms.get(ENTRY_ID)
       const [snapshot, setSnapshot] = useState(() => form.getSnapshot())
@@ -1048,13 +1062,10 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'strata-actions' },
-          h('button', { type: 'button', className: 'strata-primary', disabled: !writable || !dirty || state.phase === 'saving', onClick: () => void save() }, state.phase === 'saving' ? t('saving') : t('save')),
-          dirty ? h('button', { type: 'button', className: 'strata-secondary', onClick: () => { setDraft({ ...initial }); setState({ phase: 'idle', message: '' }) } }, t('discard')) : null,
           h('button', { type: 'button', className: 'strata-secondary', disabled: !writable || state.phase === 'saving', onClick: () => void reset(), onBlur: () => setConfirmReset(false) }, confirmReset ? t('resetConfirm') : t('reset')),
-          dirty ? h('span', { className: 'strata-note' }, t('unsaved')) : null,
-          state.phase === 'saved' ? h('span', { className: 'strata-ok' }, state.message) : null,
-          state.phase === 'error' ? h('span', { className: 'strata-error' }, state.message) : null,
+          state.phase === 'saved' && !dirty ? h('span', { className: 'strata-ok' }, state.message) : null,
         ),
+        h(SaveBar, { t, writable, dirty, phase: state.phase, message: state.message, onSave: () => void save(), onDiscard: () => { setDraft({ ...initial }); setState({ phase: 'idle', message: '' }) } }),
         !writable ? h('p', { className: 'strata-error' }, t('readOnly')) : null,
       )
     }
@@ -1091,7 +1102,14 @@ window.__ModuleLoader__.load({
       .strata-primary{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground)}
       .strata-secondary{background:transparent;color:var(--dsw-alias-label-secondary);border-color:var(--dsw-alias-border-l2)}
       .strata-primary:disabled,.strata-secondary:disabled{opacity:.5;cursor:default}
-      .strata-note{color:var(--dsw-alias-label-tertiary);font-size:11px;margin-left:auto}
+      .strata-sm{padding:4px 10px;font-size:11px}
+      .strata-savebar{position:sticky;bottom:12px;z-index:6;align-self:center;display:flex;align-items:center;gap:10px;background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l2);box-shadow:0 8px 30px rgba(0,0,0,.16);border-radius:12px;padding:8px 10px 8px 14px;font-size:12px;max-width:100%;box-sizing:border-box}
+      .strata-savebar-text{min-width:0;overflow-wrap:anywhere}
+      .strata-savebar .strata-error{margin:0}
+      .strata-savebar button{flex:none;white-space:nowrap}
+      .strata-dot{width:8px;height:8px;border-radius:50%;background:var(--dsw-alias-state-idle-primary);flex:none}
+      .strata-dot.warn{background:var(--dsw-alias-state-warn-primary,#d97706);box-shadow:0 0 0 3px var(--dsw-alias-state-warn-tertiary)}
+      .strata-dot.error{background:var(--dsw-alias-state-error-primary);box-shadow:0 0 0 3px var(--dsw-alias-state-warn-tertiary)}
       .strata-ok{color:var(--dsw-alias-state-success-primary);font-size:12px}
       .strata-error{color:var(--dsw-alias-state-error-primary);font-size:12px;margin:0}
       .strata-family{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
@@ -1145,6 +1163,6 @@ window.__ModuleLoader__.load({
       )
     }
 
-    return { inject: ['slots', 'locale'], apply, __test: { pickEvent, eventLabel, eventSentence, kTokens, observe, pushRecent, startDwell, pauseDwell, resumeDwell, dwellActive, dockState, resetLine, resetOnEnter, SHOW_MS, RECENT_MAX, en, zh, settingsEn, settingsZh, normalise, draftProblem, saveOps, resetOps, DEFAULTS, familyRows, familyTextKey, FamilyCard, FAMILY } }
+    return { inject: ['slots', 'locale'], apply, __test: { pickEvent, eventLabel, eventSentence, kTokens, observe, pushRecent, startDwell, pauseDwell, resumeDwell, dwellActive, dockState, resetLine, resetOnEnter, SHOW_MS, RECENT_MAX, en, zh, settingsEn, settingsZh, normalise, draftProblem, saveOps, resetOps, DEFAULTS, familyRows, familyTextKey, FamilyCard, FAMILY, SaveBar } }
   },
 })
