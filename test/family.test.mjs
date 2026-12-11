@@ -198,3 +198,46 @@ test("settings page: the card uses host tokens only; linked is label-primary 600
   const page = source.slice(source.indexOf("function SettingsPage"));
   assert.ok(page.indexOf("t('archive')") < page.indexOf("h(FamilyCard") && page.indexOf("h(FamilyCard") < page.indexOf("strata-actions"));
 });
+
+test("settings page: floating save bar shows only with edits or a failed save, never read-only", () => {
+  const { SaveBar, settingsEn, settingsZh } = loadClient();
+  const base = { t: (k) => settingsEn[k], writable: true, dirty: false, phase: "idle", message: "", onSave() {}, onDiscard() {} };
+  assert.equal(SaveBar(base), null, "clean: hidden");
+  assert.equal(SaveBar({ ...base, phase: "saved", message: "Saved" }), null, "saved: bar gone, notice stays on the reset row");
+  assert.equal(SaveBar({ ...base, dirty: true, writable: false }), null, "read-only: hidden");
+  const bar = SaveBar({ ...base, dirty: true });
+  assert.equal(bar.props.className, "strata-savebar");
+  assert.equal(text(bar), "Unsaved changesDiscardSave settings");
+  assert.equal(text(SaveBar({ ...base, t: (k) => settingsZh[k], dirty: true })), "有未保存的修改放弃保存设置");
+  const buttons = bar.children.filter((c) => c && c.type === "button");
+  assert.equal(buttons.length, 2);
+  assert.ok(buttons.every((b) => b.props.disabled === false));
+});
+
+test("settings page: save bar cancels via onDiscard, shows saving, and keeps the error while edits remain", () => {
+  const { SaveBar, settingsEn } = loadClient();
+  let discarded = 0, saved = 0;
+  const base = { t: (k) => settingsEn[k], writable: true, dirty: true, phase: "idle", message: "", onSave() { saved += 1; }, onDiscard() { discarded += 1; } };
+  const [discard, save] = SaveBar(base).children.filter((c) => c && c.type === "button");
+  discard.props.onClick();
+  save.props.onClick();
+  assert.deepEqual([discarded, saved], [1, 1]);
+  const saving = SaveBar({ ...base, phase: "saving" });
+  assert.match(text(saving), /Saving…/);
+  assert.ok(saving.children.filter((c) => c && c.type === "button").every((b) => b.props.disabled === true), "both disabled while saving");
+  const failed = SaveBar({ ...base, phase: "error", message: "Revision conflict" });
+  assert.match(text(failed), /Revision conflict/);
+  assert.match(text(failed), /Discard/, "bar stays with its buttons after a failed save");
+  const failedClean = SaveBar({ ...base, dirty: false, phase: "error", message: "" });
+  assert.equal(text(failedClean), settingsEn.saveFailed, "error alone still shows, with the fallback text");
+});
+
+test("settings page: save bar is sticky, host tokens only, after the actions row", () => {
+  const source = readFileSync(new URL("../client.js", import.meta.url), "utf8");
+  const css = source.split("\n").filter((line) => /\.strata-(savebar|dot)/.test(line)).join("\n");
+  assert.match(css, /\.strata-savebar\{position:sticky;bottom:12px;/);
+  assert.match(css, /max-width:100%/);
+  assert.doesNotMatch(css.replace(/rgba\(0,0,0,\.16\)|#d97706/g, ""), /#[0-9a-f]{3,6}|rgb/i);
+  const page = source.slice(source.indexOf("function SettingsPage"));
+  assert.ok(page.indexOf("strata-actions") < page.indexOf("h(SaveBar"));
+});
