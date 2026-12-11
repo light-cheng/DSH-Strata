@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
 export const PRUNE_MARKER = "[... tool result middle pruned ...]";
@@ -143,9 +143,88 @@ export function verifiedIds(records) {
   return ids;
 }
 
-export function runPruneAfterCapture(ids, captured, prune) {
+/**
+ * Write `body` to `file` through a temp file: fsync, then rename. A failed
+ * rename removes the temp file, so nothing is left behind (Windows can refuse
+ * a rename while another process holds the target).
+ */
+export function writeFileAtomic(file, body, mode = 0o600) {
+  const tmp = `${file}.tmp-${process.pid}-${Math.random().toString(16).slice(2, 10)}`;
+  try {
+    const fd = openSync(tmp, "w", mode);
+    try {
+      writeFileSync(fd, body);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(tmp, file);
+  } catch (error) {
+    try {
+      unlinkSync(tmp);
+    } catch {}
+    throw error;
+  }
+}
+
+/** The meta record that goes next to a raw backup holding `bytes`. */
+export function rawMeta(previous, toolCallId, bytes) {
+  return {
+    ...(previous && typeof previous === "object" ? previous : {}),
+    toolCallId,
+    bytes: bytes.length,
+    sha256: contentHash(bytes),
+  };
+}
+
+/**
+ * Replace a raw backup that no longer verifies (file missing, meta stale or
+ * broken) with `text`, the tool result as it still stands in context. Text
+ * that was already pruned is not an original and is refused.
+ */
+export function repairToolResult({ dir, toolCallId, text, turn, name, pathLabel }) {
+  if (!toolCallId) return { ok: false, reason: "missing-id", toolCallId: "" };
+  const body = String(text ?? "");
+  if (body.includes(PRUNE_MARKER)) return { ok: false, reason: "already-pruned", toolCallId };
+  const file = join(dir, rawName(toolCallId));
+  const existing = existsSync(file) ? readExisting(file, toolCallId) : null;
+  if (existing?.ok) return existing;
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const bytes = Buffer.from(body, "utf8");
+    const meta = { ...rawMeta(null, toolCallId, bytes), turn: turn ?? null, name: name || "", label: pathLabel || "" };
+    writeFileAtomic(file, bytes);
+    writeFileAtomic(`${file}.meta.json`, JSON.stringify(meta));
+    return { ok: true, existed: false, repaired: true, path: file, bytes: bytes.length, sha256: meta.sha256, toolCallId, label: meta.label };
+  } catch {
+    return { ok: false, reason: "unwritable", toolCallId };
+  }
+}
+
+/**
+ * Guard in front of the host's tool-result pruner. Every tool result in
+ * context should have a verified raw backup before its middle is pruned.
+ * A missing one is re-made from the context when the text there is still
+ * whole (`repair`); one that cannot be re-made is reported (`onMissing`) and
+ * the prune runs anyway. Throwing here would stop the host's pressure
+ * compaction and overflow recovery, which prune before they summarize, on
+ * every step: the session would be stuck while the original is lost anyway.
+ * Returns what `prune` returns.
+ */
+export function runPruneAfterCapture(ids, captured, prune, { repair, onMissing } = {}) {
+  const missing = [];
   for (const id of ids || []) {
-    if (!captured?.has?.(id)) throw new Error(`strata: raw backup missing before prune: ${id}`);
+    if (captured?.has?.(id)) continue;
+    let fixed = false;
+    try {
+      fixed = Boolean(repair?.(id));
+    } catch {}
+    if (!fixed) missing.push(id);
+  }
+  if (missing.length > 0) {
+    try {
+      onMissing?.(missing);
+    } catch {}
   }
   return prune();
 }
