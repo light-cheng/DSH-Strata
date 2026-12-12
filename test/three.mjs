@@ -204,12 +204,14 @@ assert.equal(rawExcerptText(onlyMarker, null).text, onlyMarker);
 const markedUser = "必须保留 [... tool result middle pruned ...]";
 assert.equal(buildCard(markedUser, "", [{ role: "user", text: markedUser }]).text.includes(markedUser), true);
 assert.equal(verifiedIds([{ toolCallId: "bad", ok: false }]).size, 0);
-assert.throws(() => runPruneAfterCapture(["bad"], verifiedIds([{ toolCallId: "bad", ok: false }]), () => {}), /raw backup missing/);
+// A missing backup is reported, not thrown: throwing would stop the host's compaction.
+const reported = [];
 let partialWrites = 0;
-assert.throws(() => runPruneAfterCapture(["good", "bad"], new Set(["good"]), () => {
+runPruneAfterCapture(["good", "bad"], new Set(["good"]), () => {
   partialWrites += 1;
-}), /raw backup missing/);
-assert.equal(partialWrites, 0);
+}, { onMissing: (ids) => reported.push(...ids) });
+assert.equal(partialWrites, 1);
+assert.deepEqual(reported, ["bad"]);
 let fullWrites = 0;
 runPruneAfterCapture(["good"], new Set(["good"]), () => {
   fullWrites += 1;
@@ -232,10 +234,11 @@ assert.equal(withoutFullBackupClaim(claimed, "/tmp/cut.txt").includes("省略的
 assert.equal(withoutFullBackupClaim(claimed, "/tmp/cut.txt").includes("无完整备份"), true);
 
 let pruned = false;
-assert.throws(() => runPruneAfterCapture(["call-raw"], new Set(), () => {
+runPruneAfterCapture(["call-raw"], new Set(), () => {
   pruned = true;
-}), /raw backup missing before prune/);
-assert.equal(pruned, false);
+}, { repair: (id) => id === "call-raw" });
+assert.equal(pruned, true);
+pruned = false;
 runPruneAfterCapture(["call-raw"], new Set(["call-raw"]), () => {
   pruned = true;
 });
