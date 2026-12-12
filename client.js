@@ -3,6 +3,7 @@
 // when a layer changes the context, plus a short label.
 //
 // Data comes from the read-only route GET dsh-strata/gui/status?session=…
+// The dock reports its UI language with POST dsh-strata/gui/ui-language.
 // (lib/gui-routes.js). Colours follow the family: currentColor (black / white
 // with the theme), light blue on success, red on failure.
 window.__ModuleLoader__.load({
@@ -17,6 +18,7 @@ window.__ModuleLoader__.load({
     const STATUS_PATH = 'dsh-strata/gui/status'
     const INTRO_ACK_PATH = 'dsh-strata/gui/intro-ack'
     const RESET_ACK_PATH = 'dsh-strata/gui/reset-ack'
+    const LANGUAGE_PATH = 'dsh-strata/gui/ui-language'
     const FAMILY_PATH = 'dsh-strata/gui/family'
     const POLL_MS = 2000
     /** An event older than this when first seen is shown as text only, without animation. */
@@ -210,6 +212,22 @@ window.__ModuleLoader__.load({
       } finally {
         if (timer) clearTimeout(timer)
       }
+    }
+
+    /** The UI language this page last reported, so /strata answers in it; sent again only when it changes. */
+    let reportedLanguage = ''
+
+    async function reportLanguage(lang) {
+      if (!lang || lang === reportedLanguage) return
+      try {
+        const response = await fetch(new URL(`${LANGUAGE_PATH}?lang=${encodeURIComponent(lang)}`, document.baseURI).toString(), {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { accept: 'application/json', 'content-type': 'application/json' },
+          body: '{}',
+        })
+        if (response.ok) reportedLanguage = lang
+      } catch {}
     }
 
     /** Tell the server the first-run note was shown, so it is recorded; true when it was. */
@@ -470,7 +488,9 @@ window.__ModuleLoader__.load({
           if (inFlight) return
           inFlight = true
           try {
-            const next = await fetchStatus(sessionId, activeLanguage(ctx))
+            const lang = activeLanguage(ctx)
+            await reportLanguage(lang)
+            const next = await fetchStatus(sessionId, lang)
             if (!live) return
             setData(next)
             setMisses(0)

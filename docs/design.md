@@ -338,7 +338,7 @@ benefit = 回收量 × 命中单价 × 预计剩余请求数
 
 - **卡片和指针里不再出现本机绝对路径**：live-compact 1.0.6 的 `pointerFor` 和 `backupHint` 还写绝对路径（README 说 1.0.3 去掉了，实际 1.0.6 代码里还在）。Strata 改成存档 id（`cut-…`、`archive:raw-….txt`），并提示用 `decompress` 取回。
 - **L∞ 摘要**：原版摘要前插一块 `[strata:full id=official-…]`，写明存档 id；存档失败也照写「没有存档成功」。
-- **`decompress toFile`** 写到会话工作目录下的 `.strata/restore/`（工作目录取最新的 `working-directory/change`，否则 session header 的 `cwd`），因为 `~/.dsh/strata` 可能在文件工具的沙箱外。
+- **`decompress toFile`** 写到会话工作目录下的 `.strata/restore/`（工作目录取最新的 `working-directory/change`，否则 session header 的 `cwd`），因为 `~/.dsh/strata` 可能在文件工具的沙箱外。目录里写一份 `.strata/.gitignore`（内容 `*`），避免被误提交。
 - **`emergencyPct` 95% 截断**：§3 表里有，§7 MVP 清单没有，没做。
 - **评测**：live-compact 仓库里没有「长填日志」「失忆对比」两套的脚本，`eval/` 是按描述重写的（fill / amnesia / recall 三套，strata 和 stock 两组）。默认只打印计划，`--run` 才真跑，每组用 `eval/.work/` 下独立的 `DSH_HOME`。**本会话没有跑。**
 - 去掉了 live-compact 的 `bin/`（指向上游的下载域名）。
