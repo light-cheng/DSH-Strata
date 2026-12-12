@@ -30,10 +30,10 @@ original text (L0) → tool cards (L1) → model-written folds T1–T3 (L2) → 
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/settings-en-dark.png">
-  <img src="assets/screenshots/settings-en-light.png" width="600" alt="Strata settings page: mode, switches, archive and the Works with card">
+  <img src="assets/screenshots/settings-en-light.png" width="600" alt="Strata settings page: mode, switches, archive, Works with card and floating save bar">
 </picture>
 </p>
-<p align="center"><em>The settings page, with the Works with card at the bottom.</em></p>
+<p align="center"><em>The settings page, with the Works with card and floating save bar at the bottom.</em></p>
 
 ## Features
 
