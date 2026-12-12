@@ -30,10 +30,10 @@
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/settings-zh-dark.png">
-  <img src="assets/screenshots/settings-zh-light.png" width="600" alt="Strata 设置页：模式、开关、存档和联动卡片">
+  <img src="assets/screenshots/settings-zh-light.png" width="600" alt="Strata 设置页：模式、开关、存档、联动卡片和悬浮保存栏">
 </picture>
 </p>
-<p align="center"><em>设置页，最下面是「联动」卡片。</em></p>
+<p align="center"><em>设置页，底部是「联动」卡片和悬浮保存栏。</em></p>
 
 ## 功能
 
