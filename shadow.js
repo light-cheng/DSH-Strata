@@ -34,8 +34,9 @@ function processAlive(pid) {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    // EPERM: the process exists but belongs to someone else (same rule as lib/archive.js).
+    return error?.code === "EPERM";
   }
 }
 

@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BasicCompactionEngine } from "@deepseek-ai/dsh-compaction-basic";
 import { CompactionId, compactCheckpointSource, toolPairingBalancedAfter, toolPairingBalancedBefore } from "@deepseek-ai/dsh-compaction";
@@ -624,6 +624,27 @@ export default class StrataEngine extends BasicCompactionEngine {
         toolCallId: event?.data?.message?.toolCallId || "",
       });
     }
+    // The card's archive file is written by summarize; until the surface
+    // changes it is not a card, so a refused or stopped cut takes it back.
+    const shadowFile = chunk.card.shadowFile;
+    const fresh = Boolean(shadowFile) && !existsSync(shadowFile);
+    let replaced = false;
+    try {
+      await this.landCard(agent, chunk, messages, shadowedSeqs, signal, () => {
+        replaced = true;
+      });
+    } catch (error) {
+      if (fresh && !replaced) {
+        try {
+          unlinkSync(shadowFile);
+        } catch {}
+      }
+      throw error;
+    }
+  }
+
+  async landCard(agent, chunk, messages, shadowedSeqs, signal, onReplaced) {
+    const session = agent.session;
     const summarized = await this.summarize({ messages, strataCut: { card: chunk.card } }, agent, signal);
     const planned = { start: chunk.start, end: chunk.end, seqs: shadowedSeqs, tokens: chunk.tokens, kind: "card" };
     await inBatch(session, [planned], async (batch) => {
@@ -652,6 +673,7 @@ export default class StrataEngine extends BasicCompactionEngine {
           provider: summarized.provider,
           model: summarized.model,
         });
+        onReplaced();
       } catch (error) {
         batch.fail(error);
         throw error;
