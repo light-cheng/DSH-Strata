@@ -1,6 +1,6 @@
 {
   "name": "@lightcheng/dsh-strata",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "description": "Layered, restorable context management for DeepSeek Harness: deterministic tail cuts, model-written folds, a local archive and search.",
   "icon": "assets/icon.png",
   "license": "MIT",
