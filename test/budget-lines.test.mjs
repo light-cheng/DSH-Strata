@@ -41,6 +41,7 @@ function layerWith(sessionId, { window, maxTokens = 16384, settings } = {}) {
 test("lines: v2 keeps v1's functions and adds lines", () => {
   const budget = createBudget({}, readSettings({}, {}));
   assert.equal(budget.version, 2);
+  assert.equal(budget.compat, 1, "v2 only adds lines(): every v1 reader is still served (family rule 2026-12-12)");
   for (const name of ["pressure", "allowance", "countTokens", "lines"]) assert.equal(typeof budget[name], "function", name);
   assert.deepEqual(Object.keys(budget.lines({ id: "nobody" })).sort(), [...KEYS].sort());
 });

@@ -17,7 +17,7 @@ const { statusFacts, renderStatusBlock } = await import("../lib/diagnosis.js");
 const { readSettings } = await import("../lib/settings.js");
 const { GUI_FAMILY_PATH, registerGuiRoutes } = await import("../lib/gui-routes.js");
 
-const WORDS = new Set(["linked.v1", "linked.v2", "installed.old", "installed.new", "installed.off", "installed.error", "absent"]);
+const WORDS = new Set(["linked.v1", "linked.v2", "linked.v3", "installed.old", "installed.new", "installed.off", "installed.error", "absent"]);
 
 test("lib/family.js is the DSH-Slate file byte for byte (sha256 in scripts/family-js.md)", () => {
   const md = readFileSync(new URL("../scripts/family-js.md", import.meta.url), "utf8");
@@ -40,6 +40,31 @@ test("strataFamily: installed and on → linked with Strata's own contract versi
   const v1 = strataFamily(ctxWith({ entries: [entry("dsh-slate")], budget: { version: 1, allowance() {} } }));
   assert.deepEqual(v1.slate, { state: "linked", detail: "v1" });
   assert.deepEqual(v1.mem0, { state: "absent" });
+});
+
+test("a later strataBudget keeps linking (family rule 2026-12-12): v3 shows as linked.v3", () => {
+  const v3 = strataFamily(ctxWith({ entries: [entry("dsh-slate"), entry("dsh-mem0")], budget: { version: 3, compat: 1, allowance() {}, lines() {} } }));
+  assert.deepEqual(v3, { slate: { state: "linked", detail: "v3" }, mem0: { state: "linked", detail: "v3" } });
+  assert.equal(familyWord(v3.slate), "linked.v3");
+});
+
+test("readers of strataBudget (shared checkContract, Slate's and Mem0's tables) accept this Strata and a compatible v3", async () => {
+  const { checkContract } = await import("../lib/family.js");
+  const { createBudget } = await import("../lib/budget.js");
+  const budget = createBudget({ tokenMeter: { measure: () => ({ totalTokens: 100 }) } }, readSettings());
+  // The reader tables as DSH-Slate (src/interop.js) and DSH-Mem0 (lib/family-status.js) declare them.
+  const slateReader = { service: "strataBudget", versions: [1, 2], shapeOk: (svc) => typeof svc.pressure === "function" };
+  const mem0Reader = { service: "strataBudget", versions: [1, 2], shapeOk: (svc) => typeof svc.allowance === "function" };
+  const check = (svc, reader) => {
+    const r = checkContract({ get: (n) => (n === "strataBudget" ? svc : undefined) }, reader);
+    return r.ok ? `ok.v${r.version}` : r.why;
+  };
+  for (const reader of [slateReader, mem0Reader]) {
+    assert.equal(check(budget, reader), "ok.v2", "today's Strata");
+    assert.equal(check({ ...budget, version: 3 }, reader), "ok.v3", "a v3 that only adds");
+    assert.equal(check({ ...budget, version: 3, compat: 2 }, reader), "ok.v3", "a v3 that drops v1-only behaviour");
+    assert.equal(check({ ...budget, version: 3, compat: 3 }, reader), "new", "a v3 that breaks v2 readers");
+  }
 });
 
 test("strataFamily: not installed, disabled, other packages → absent", () => {

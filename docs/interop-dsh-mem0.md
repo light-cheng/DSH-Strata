@@ -54,7 +54,7 @@ DSH-Mem0 这边：不用改。可选：召回结果没变时不要改动 `mem0:r
    - `pressure`、`allowance` 同步返回，不做 I/O，不抛错；
    - Mem0 用 `ctx.get('strataBudget')` 可选地拿，不做硬注入，没装 Strata 时不影响加载；
    - 附带 `countTokens(text)`，和 Strata 阈值用同一个 DSH tokenMeter，Mem0 有就用它裁剪。
-4. **v2：`lines(session)`（给 DSH-Slate 的接力提醒用）。** `strataBudget.version === 2`，v1 的 `pressure`、`allowance`、`countTokens` 不变。
+4. **v2：`lines(session)`（给 DSH-Slate 的接力提醒用）。** 从 `strataBudget.version` 2 起提供，v1 的 `pressure`、`allowance`、`countTokens` 不变。
    ```js
    lines(session) → {
      autoFoldPct,       // 本会话实际生效的自动折叠线，0–1
@@ -73,7 +73,11 @@ DSH-Mem0 这边：不用改。可选：召回结果没变时不要改动 `mem0:r
      3. 再找不到：返回设置里的值，`clamped: false`，`nudgeStage` 按设置值算。
    - `pressure().stage` 仍是 `normal` / `tight` / `critical`，不受 v2 影响。
    - Strata 的折叠提醒追加在 `agent/pre-step` 的 `decision.messages` 末尾，来源 `source.form === "notice"`；`form: "notice"` 是对 Slate 的稳定约定（`kind` 不在约定里），要改先通知 Slate。
-5. **Strata 的记账：** 系统提示段和最新快照都算「保护层」，`strata_status` 和浮标的占用数字里都包含；stale 单独列出。
+5. **版本规则（三边共用，用户 2026-12-12 定）：** `version` 表示服务提供到哪一级，不是上限。Strata 以后升到 v3、v4 时，Slate 和 Mem0 照常联动，不再只提示「需要更新 Slate」。
+   - 新版本只增不改：`pressure`、`allowance`、`countTokens`、`lines` 和它们的含义照旧。
+   - `strataBudget.compat` 是仍完整服务的最老读者版本，现在是 `1`。只有改动会让老读者出错时才调高：例如 v3 改了 `lines()` 的返回值，就写 `compat: 3`，只认到 v2 的 Slate 会显示「需要更新 Slate」，不再读。说不清的破坏性改动换服务名。
+   - 读方的判定在共用的 `lib/family.js`（`checkContract`）：版本更高、`compat` 不高于读方认得的最高版本、形状检查通过，就算已联动，detail 是 Strata 的版本（如 `v3`）。
+6. **Strata 的记账：** 系统提示段和最新快照都算「保护层」，`strata_status` 和浮标的占用数字里都包含；stale 单独列出。
 
 ### 2.1 设置页「联动」卡片
 
@@ -82,7 +86,7 @@ DSH-Mem0 这边：不用改。可选：召回结果没变时不要改动 `mem0:r
 - 判定逻辑 `lib/family.js` 从 DSH-Slate 整份拷贝（来源提交和 sha256 见 `scripts/family-js.md`），Strata 的契约表在 `lib/strata-family.js`。
 - Slate、Mem0 两行都是「我提供」：Strata 自己提供了 `strataBudget`，且 loader 里有对方的包、没停用，就算「已联动」，detail 是 `strataBudget.version`（现在是 `v2`）。停用、没装、读不到 loader 都算「未安装」。
 - 服务端算好，经只读路由 `GET /dsh-strata/gui/family` 给设置页；读不到时返回 503，页面不显示这张卡片。
-- 诊断块（`/strata detail` 和 `dshDiagnosisStrata`）末尾多两个字段：`x.family_slate`、`x.family_mem0`，值只取 `linked.v1`、`linked.v2`、`installed.old|new|off|error`、`absent`。读不到时这两个字段不写。
+- 诊断块（`/strata detail` 和 `dshDiagnosisStrata`）末尾多两个字段：`x.family_slate`、`x.family_mem0`，值只取 `linked.v1`、`linked.v2`（以后升级也可能是 `linked.v3` 等）、`installed.old|new|off|error`、`absent`。读不到时这两个字段不写。
 
 ## 3. 记忆捕获和压缩的先后顺序
 
