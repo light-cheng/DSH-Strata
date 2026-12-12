@@ -8,6 +8,44 @@ English is the default; the Chinese version follows below.
 
 Publishing a GitHub release publishes the package to npm automatically (`.github/workflows/release.yml`, trusted publishing with provenance). The release tag must be `v` + the `package.json` version; a prerelease goes to the `next` dist-tag. If the first prerelease publish fails with a dist-tag error, publish normal releases only.
 
+### v0.5.3 — 2026-12-12
+
+A patch release focused on archive safety, fold robustness, settings ergonomics, and forward-compatible family linking. The settings page gets a floating save bar, rotation no longer deletes the current session or fold records, a damaged raw backup no longer blocks DSH's compaction, and `strataBudget` adopts the shared forward-compatible version rule with DSH-Slate and DSH-Mem0. Nothing to migrate: existing installs run one quick archive scrub pass (`v3` marker) to re-stamp raw backups whose metadata went stale under `v2`.
+
+#### Upgrading from 0.5.2
+
+1. **Installed from the plugin marketplace:** the update shows up within a day (the marketplace syncs from npm nightly). To get it right away, uninstall Strata Context and install it again. Other installs: update the package as usual and restart DSH if it asks.
+2. **Installed with `github:`:** that way installs unreleased code from `main`. The README's "For developers" section has the steps to switch to the npm package.
+
+#### What changes for you
+
+**Settings page**
+
+- **Floating save bar:** editing any setting now brings up a sticky bar at the bottom of the page with an unsaved indicator, **Discard** and **Save settings** (matching DSH-Mem0 and DSH-Slate). **Restore defaults** and the **Saved** notice stay in place; errors show inside the bar.
+- **Clearer archive size hint:** the **Size warning (MB)** hint and README now clearly separate the warning threshold (`STRATA_ARCHIVE_MAX_MB`, deletes nothing) from the rotation cap (`STRATA_SHADOW_MAX_MB`, default 128 MB, removes only the oldest full-text files of ended sessions).
+
+**Archive safety & fold robustness**
+
+- **Safer archive rotation:** rotation never deletes the current session, sessions open in another live DSH process (including `EPERM` owner checks), or any session's `fold-f*.json` and `cards.json`. When only protected files remain, writes continue over the cap with a one-time warning instead of dropping the current session's archive.
+- **Prune guard never blocks compaction:** if a raw tool-result backup is missing or fails verification before DSH prunes, Strata tries to re-make it atomically from the still-whole context text, logs missing ones once, and lets DSH prune so pressure compaction and overflow recovery never stall.
+- **Atomic archive scrub (`v3`):** the one-time scrub writes through fsync + rename, keeps raw backups' `.meta.json` checksums in sync, repairs raw backups left stale by the `v2` pass, and retries on next start if any file failed.
+- **Robust stops, refusals & restores:** stopping a turn mid-batch accounts for folds that already landed and re-queues the rest instead of dropping them; refused or aborted folds/cards unlink any orphan archive file they wrote; archive upkeep keeps sessions owned by the current process; `decompress` with `full: true` verifies raw checksums and labels missing originals instead of serving unverified text; `search_context` uses an incremental `LiveIndex` so large archives only read new or changed files.
+
+**Forward-compatible family linking**
+
+- **`strataBudget` declares `compat: 1`** alongside the updated shared `lib/family.js`, so future additive major versions of Strata, Slate or Mem0 keep linking instead of demanding immediate updates across all three plugins. Fully backwards-compatible with existing Slate and Mem0 releases.
+
+#### Other changes
+
+- **Percentage env vars:** `STRATA_*_PCT` variables (`STRATA_FORCE_PCT`, `STRATA_AUTO_FOLD_PCT`, `STRATA_AUTO_FOLD_FORCE_PCT`, `STRATA_AUTO_FOLD_TARGET_PCT`, `STRATA_PROTECTED_TAIL_PCT`) accept both percentages (`50`) and shares (`0.5`), matching the settings page.
+- **Keep restores out of git:** `decompress` with `toFile: true` creates `.strata/.gitignore` (`*`) on first write.
+- **Performance & hygiene:** tool-call indexing grows incrementally per session (`WeakMap`) instead of re-scanning all events on restore; archive filename patterns are unified in `lib/names.js`; `GET /dsh-strata/gui/status` is side-effect-free while the dock reports UI language changes via `POST /dsh-strata/gui/ui-language`; unit tests added for `thunder.js`.
+- **README screenshots:** refreshed English and Chinese settings page screenshots (light and dark) showing the floating save bar and updated archive hint.
+
+#### Included PRs
+
+#16 floating save bar on settings page · #17 archive rotation protection, fail-open prune guard and atomic scrub v3 · #18 fold stop/refusal recovery, incremental search index and raw restore verification · #19 percentage env vars, `.strata/.gitignore`, unified archive names, `POST ui-language` and `thunder.js` tests · #20 `strataBudget` `compat: 1` and shared forward-compatible `family.js` · #21 refreshed settings screenshots (EN/ZH, light/dark) · #22 release 0.5.3
+
 ### v0.5.2 — 2026-12-04
 
 A patch release. A new **Works with** card on the settings page shows whether DSH-Slate and DSH-Mem0 are linked. Strata now gives DSH-Slate what it needs to remind a session to write a hand-off before Strata folds its context, and **Save failed** is red again. Nothing to migrate: settings and archives stay as they are.
@@ -184,6 +222,44 @@ Verification: 32 unit tests pass; real-model runs with DeepSeek V4.1 Flash recov
 ### 如何发布
 
 在 GitHub 上发布 release，就会自动发布到 npm。具体做法是 `.github/workflows/release.yml` 通过 trusted publishing 发布，并附带 provenance。release 的 tag 必须写成 `v` 加上 `package.json` 里的版本号；如果标成 prerelease，就发到 `next` 这个 dist-tag。如果第一次发 prerelease 失败，而且报错和 dist-tag 有关，以后就只发正式版。
+
+### v0.5.3 — 2026-12-12
+
+小版本更新，重点加固存档安全与折叠容错，统一设置页悬浮保存栏，并升级三件套前向兼容联动协议。设置页新增悬浮保存栏；存档轮换不再删除当前会话或折叠记录；受损的原文备份不再卡死 DSH 官方压缩；`strataBudget` 与 DSH-Slate、DSH-Mem0 同步采用前向兼容版本规则。不需要手动迁移：已有安装会在下次启动时跑一次快速扫描（`v3` 标记），自动修复 `v2` 清理留下的原文校验记录。
+
+#### 从 0.5.2 升级
+
+1. **从插件市场安装的：** 一天内会自动出现更新（市场每晚从 npm 同步）。想马上用，可以卸载 Strata Context 后重新安装。其他安装方式：照常更新包，DSH 提示需要重启就重启。
+2. **用 `github:` 安装的：** 这种方式会装上 `main` 上还没发版的代码。README 的「开发者用」一节写了改用 npm 包的步骤。
+
+#### 有什么变化
+
+**设置页**
+
+- **悬浮保存栏：** 修改任意设置后，页面底部会出现居中的悬浮保存栏，显示未保存提示点、**放弃**和**保存设置**（与 DSH-Mem0、DSH-Slate 一致）。**恢复默认**和**已保存**提示留在原位；保存报错直接显示在保存栏里。
+- **更清晰的存档上限说明：** **大小提醒上限（MB）** 提示文案与 README 现在明确区分提醒上限（`STRATA_ARCHIVE_MAX_MB`，本身不删文件）和轮换上限（`STRATA_SHADOW_MAX_MB`，默认 128 MB，只删已结束会话里最旧的原文文件）。
+
+**存档安全与折叠容错**
+
+- **更安全的存档轮换：** 轮换永不删除当前会话、其他正在运行的 DSH 打开的会话（`EPERM` 也视为存活），以及所有会话的 `fold-f*.json` 和 `cards.json`。只剩受保护文件时，照常写入并记一条警告，不再丢掉当前会话自己的存档。
+- **修剪保护不再卡死压缩：** 如果 DSH 修剪工具输出前发现某条原文备份缺失或校验失败，Strata 会先尝试从上下文里仍完整的原文原子重建备份，修不好则记录一次警告并放行宿主修剪，确保压力压缩和溢出恢复永远不被阻断。
+- **原子清理（`v3`）：** 一次性存档清理改用 fsync + rename 原子写入，改写原文备份时同步更新 `.meta.json` 校验和，自动修复 `v2` 留下的失配记录；有文件处理失败时下次启动重试。
+- **中断、拒收与还原更稳健：** 批量折叠落地中途被停止时，已落地的会正常入账，未落地的重新放回待落地队列而不再丢失；被拒收或中断的折叠/卡片会清理已写出的孤儿存档文件；后台定期清理不再误删本进程拥有的空闲会话；`decompress` 完整还原严格核对原文校验和，缺失时明确标示而非拿未校验文本冒充原文；`search_context` 改用增量索引 `LiveIndex`，大存档只重读新增或变动的文件。
+
+**三件套前向兼容联动**
+
+- **`strataBudget` 声明 `compat: 1`**，并同步共用新版 `lib/family.js`：今后 Strata、Slate 或 Mem0 推出只增不改的新主版本时，三者继续正常联动，不再强制同时升级；对现有旧版 Slate 和 Mem0 完全向后兼容。
+
+#### 其他变化
+
+- **百分比环境变量：** 5 个 `STRATA_*_PCT` 环境变量（`STRATA_FORCE_PCT`、`STRATA_AUTO_FOLD_PCT`、`STRATA_AUTO_FOLD_FORCE_PCT`、`STRATA_AUTO_FOLD_TARGET_PCT`、`STRATA_PROTECTED_TAIL_PCT`）与设置页一致，填百分比（`50`）或比例（`0.5`）均可。
+- **避免误提交还原文件：** `decompress` 带 `toFile: true` 首次写入时自动创建 `.strata/.gitignore`（`*`）。
+- **性能与清理：** 会话工具调用索引改为增量维护（`WeakMap`），消除长会话恢复时的二次方扫描；四处存档文件名正则统一收口至 `lib/names.js`；`GET /dsh-strata/gui/status` 不再有修改语言的副作用，前端改由 `POST /dsh-strata/gui/ui-language` 上报界面语言；补齐 `thunder.js` 单元测试。
+- **README 截图更新：** 刷新中英 × 浅深色设置页截图，展示最新悬浮保存栏与存档上限说明。
+
+#### 包含的 PR
+
+#16 设置页悬浮保存栏 · #17 存档轮换保护、fail-open 修剪保护与原子清理 v3 · #18 折叠中断重排、孤儿清理、增量检索索引与还原校验 · #19 百分比环境变量、`.strata/.gitignore`、统一存档文件名、`POST ui-language` 与 `thunder.js` 单测 · #20 `strataBudget` `compat: 1` 与三仓前向兼容 `family.js` · #21 刷新设置页中英浅深色截图 · #22 发布 0.5.3
 
 ### v0.5.2 — 2026-12-04
 
