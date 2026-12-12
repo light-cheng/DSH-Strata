@@ -126,7 +126,7 @@ test("scrub v2: profile blocks and system sections in official archives; v1 mark
   writeFileSync(cut, `# strata-session session-p\n[user]\nI said <mem0-user-profile>\nLikes tea\n</mem0-user-profile> here\n\n[system]\nnot an official archive`, { mode: 0o600 });
   const result = scrubArchive(dir);
   assert.equal(result.skipped, false);
-  assert.equal(SCRUB_MARKER, ".scrub-runtime-context-v2");
+  assert.equal(SCRUB_MARKER, ".scrub-runtime-context-v3");
   assert.equal(readFileSync(official, "utf8"), "# strata-session session-p\n[system prompt omitted]\n\n[user]\nRead the notes.\n\n[system prompt omitted]\n\n[assistant]\nDone.");
   assert.equal(readFileSync(cut, "utf8"), "# strata-session session-p\n[user]\nI said [strata:dropped kind=user-profile] here\n\n[system]\nnot an official archive");
   if (!WIN) assert.equal(statSync(official).mode & 0o777, 0o600);
