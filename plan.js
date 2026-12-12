@@ -339,8 +339,20 @@ function describedCall(name, raw, turn) {
 }
 
 export function indexToolCalls(events) {
-  const calls = new Map();
-  for (const event of events || []) {
+  return indexToolCallsFrom(new Map(), events, 0);
+}
+
+/**
+ * Add the tool calls of events[from..] to `calls` (first call of an id wins,
+ * as in indexToolCalls), so a growing session is indexed once, not per lookup.
+ * @param {Map<string, any>} calls
+ * @param {any[]} events
+ * @param {number} from
+ */
+export function indexToolCallsFrom(calls, events, from) {
+  const list = events || [];
+  for (let at = Math.max(0, from); at < list.length; at += 1) {
+    const event = list[at];
     const data = event?.data || {};
     if (event?.type === "tool/call" && data.callId && !calls.has(data.callId)) {
       calls.set(data.callId, describedCall(data.name, data.arguments, data.turn));

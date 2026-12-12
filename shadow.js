@@ -1,7 +1,8 @@
 import { closeSync, openSync, readFileSync, readSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { ROTATION_FILE } from "./lib/names.js";
 
-const PLUGIN_NAME = /^(?:(?:(?:cut|official|shadow)-\d+-[0-9a-f]{8}|raw-[0-9a-f]{16}|\d+-[0-9a-f]{8}-[0-9a-f]{8}|\d+-[0-9a-f]{8,16})\.txt|fold-f\d+\.json|cards\.json)$/;
+const PLUGIN_NAME = ROTATION_FILE;
 const SESSION_MARK = /^# strata-session (\S+)/;
 // Fold records and the card list are small and are what search_context,
 // decompress and the fold tree read; rotation never deletes them.

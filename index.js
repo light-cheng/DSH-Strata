@@ -8,6 +8,7 @@ import { archiveId, attachBackupHint, backgroundJobId, backupClaimOk, buildCard,
 import { captureToolResult, rawExcerptText, repairToolResult, restoreToolText, runPruneAfterCapture, verifiedRaw } from "./raw.js";
 import { rotateShadow, sessionDir, shadowFileBody, shadowMaxBytes } from "./shadow.js";
 import { buildSendLess, decideThunder } from "./thunder.js";
+import { indexToolCallsFrom } from "./plan.js";
 import { l1MayCut, stratumOf, stratumTag } from "./lib/stratum.js";
 import { DROPPED_CONTEXT_TEXT, StrataLayer } from "./lib/l2.js";
 import { inBatch } from "./lib/marker.js";
@@ -298,6 +299,8 @@ export default class StrataEngine extends BasicCompactionEngine {
   sessionState = new Map();
   shadowFullWarned = new Set();
   rawSeen = new Map();
+  /** Tool-call index per session, grown as events arrive (toolCallFor). */
+  callIndex = new WeakMap();
   /** L1 spans a check refused (cut rejected): key → { forced, reason }. See finishTurn. */
   rejectedSpans = new Map();
   pruneGuarded = false;
@@ -742,6 +745,25 @@ export default class StrataEngine extends BasicCompactionEngine {
     return result;
   }
 
+  /**
+   * The tool call behind a result. The call index grows with the session
+   * instead of being rebuilt from every event for each result, which made a
+   * long session's restore quadratic.
+   */
+  toolCallFor(session, id) {
+    let cached = this.callIndex.get(session);
+    let events = null;
+    if (!cached || !cached.calls.has(id)) {
+      events = session?.snapshotEvents?.() || [];
+      // A shorter history means the session was rewritten: start over.
+      if (!cached || events.length < cached.seen) cached = { seen: 0, calls: new Map() };
+      indexToolCallsFrom(cached.calls, events, cached.seen);
+      cached.seen = events.length;
+      this.callIndex.set(session, cached);
+    }
+    return cached.calls.get(id) || null;
+  }
+
   rawKey(session, toolCallId) {
     return `${session?.id || DEFAULT_KEY}\0${toolCallId}`;
   }
@@ -754,7 +776,7 @@ export default class StrataEngine extends BasicCompactionEngine {
     if (this.rawSeen.get(mapKey)?.ok) return this.rawSeen.get(mapKey);
     let call = null;
     try {
-      call = indexToolCalls(session.snapshotEvents?.() || []).get(id);
+      call = this.toolCallFor(session, id);
     } catch {}
     try {
       const dir = sessionDir(shadowDirectory(key), key);
