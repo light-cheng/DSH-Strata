@@ -3,6 +3,7 @@
 // when a layer changes the context, plus a short label.
 //
 // Data comes from the read-only route GET dsh-strata/gui/status?session=…
+// The dock reports its UI language with POST dsh-strata/gui/ui-language.
 // (lib/gui-routes.js). Colours follow the family: currentColor (black / white
 // with the theme), light blue on success, red on failure.
 window.__ModuleLoader__.load({
@@ -17,6 +18,7 @@ window.__ModuleLoader__.load({
     const STATUS_PATH = 'dsh-strata/gui/status'
     const INTRO_ACK_PATH = 'dsh-strata/gui/intro-ack'
     const RESET_ACK_PATH = 'dsh-strata/gui/reset-ack'
+    const LANGUAGE_PATH = 'dsh-strata/gui/ui-language'
     const FAMILY_PATH = 'dsh-strata/gui/family'
     const POLL_MS = 2000
     /** An event older than this when first seen is shown as text only, without animation. */
@@ -210,6 +212,22 @@ window.__ModuleLoader__.load({
       } finally {
         if (timer) clearTimeout(timer)
       }
+    }
+
+    /** The UI language this page last reported, so /strata answers in it; sent again only when it changes. */
+    let reportedLanguage = ''
+
+    async function reportLanguage(lang) {
+      if (!lang || lang === reportedLanguage) return
+      try {
+        const response = await fetch(new URL(`${LANGUAGE_PATH}?lang=${encodeURIComponent(lang)}`, document.baseURI).toString(), {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { accept: 'application/json', 'content-type': 'application/json' },
+          body: '{}',
+        })
+        if (response.ok) reportedLanguage = lang
+      } catch {}
     }
 
     /** Tell the server the first-run note was shown, so it is recorded; true when it was. */
@@ -470,7 +488,9 @@ window.__ModuleLoader__.load({
           if (inFlight) return
           inFlight = true
           try {
-            const next = await fetchStatus(sessionId, activeLanguage(ctx))
+            const lang = activeLanguage(ctx)
+            await reportLanguage(lang)
+            const next = await fetchStatus(sessionId, lang)
             if (!live) return
             setData(next)
             setMisses(0)
@@ -706,7 +726,7 @@ window.__ModuleLoader__.load({
       archiveDirHint: 'Empty = <DSH home>/strata. Applies to new sessions; open sessions keep their folder.',
       archiveDirPlaceholder: '<DSH home>/strata',
       archiveMaxMB: 'Size warning (MB)',
-      archiveMaxMBHint: 'Warn in the log and /strata detail when all archives together exceed this. Nothing is deleted. 0 = never warn. Applies immediately.',
+      archiveMaxMBHint: 'Warn in the log and /strata detail when all archives together exceed this. The warning deletes nothing. A separate cap (STRATA_SHADOW_MAX_MB, default 128 MB) removes the oldest full-text files of ended sessions; the current session and fold records are never removed. 0 = never warn. Applies immediately.',
       archiveKeepDays: 'Delete archives of ended sessions after (days)',
       archiveKeepDaysHint: '0 = never (default). Above 0, archives of sessions unused for that long are deleted automatically; folds in those sessions then cannot be restored. /strata purge ended cleans up by hand. Applies immediately.',
       save: 'Save settings',
@@ -770,7 +790,7 @@ window.__ModuleLoader__.load({
       archiveDirHint: '留空 = <DSH 主目录>/strata。对新会话生效；已打开的会话继续用原来的文件夹。',
       archiveDirPlaceholder: '<DSH 主目录>/strata',
       archiveMaxMB: '大小提醒上限（MB）',
-      archiveMaxMBHint: '所有存档加起来超过这个值时，在日志和 /strata detail 里提醒。不会删除任何文件。0 = 不提醒。立即生效。',
+      archiveMaxMBHint: '所有存档加起来超过这个值时，在日志和 /strata detail 里提醒。这个提醒不删文件。另有总量上限（STRATA_SHADOW_MAX_MB，默认 128 MB），超过时删已结束会话里最旧的原文文件，当前会话和折叠记录不删。0 = 不提醒。立即生效。',
       archiveKeepDays: '已结束会话的存档保留天数',
       archiveKeepDaysHint: '0 = 永不删除（默认）。大于 0 时，超过这么多天没用过的会话存档会被自动删除，之后这些会话里的折叠无法再还原。手动清理用 /strata purge ended。立即生效。',
       save: '保存设置',

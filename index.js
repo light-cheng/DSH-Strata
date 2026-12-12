@@ -1,13 +1,14 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BasicCompactionEngine } from "@deepseek-ai/dsh-compaction-basic";
 import { CompactionId, compactCheckpointSource, toolPairingBalancedAfter, toolPairingBalancedBefore } from "@deepseek-ai/dsh-compaction";
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import { archiveId, attachBackupHint, backgroundJobId, backupClaimOk, buildCard, chooseKeptSpan, collectJobs, indexToolCalls, jobCutDecision, keptToolRounds, messageText, planMessages, RAIL_TOKENS, readResultLabel, reservedCutEnd, shadowSections, takeLocalCut, withoutFullBackupClaim } from "./plan.js";
-import { captureToolResult, rawExcerptText, restoreToolText, runPruneAfterCapture, verifiedRaw } from "./raw.js";
+import { captureToolResult, rawExcerptText, repairToolResult, restoreToolText, runPruneAfterCapture, verifiedRaw } from "./raw.js";
 import { rotateShadow, sessionDir, shadowFileBody, shadowMaxBytes } from "./shadow.js";
 import { buildSendLess, decideThunder } from "./thunder.js";
+import { indexToolCallsFrom } from "./plan.js";
 import { l1MayCut, stratumOf, stratumTag } from "./lib/stratum.js";
 import { DROPPED_CONTEXT_TEXT, StrataLayer } from "./lib/l2.js";
 import { inBatch } from "./lib/marker.js";
@@ -298,6 +299,8 @@ export default class StrataEngine extends BasicCompactionEngine {
   sessionState = new Map();
   shadowFullWarned = new Set();
   rawSeen = new Map();
+  /** Tool-call index per session, grown as events arrive (toolCallFor). */
+  callIndex = new WeakMap();
   /** L1 spans a check refused (cut rejected): key → { forced, reason }. See finishTurn. */
   rejectedSpans = new Map();
   pruneGuarded = false;
@@ -624,6 +627,27 @@ export default class StrataEngine extends BasicCompactionEngine {
         toolCallId: event?.data?.message?.toolCallId || "",
       });
     }
+    // The card's archive file is written by summarize; until the surface
+    // changes it is not a card, so a refused or stopped cut takes it back.
+    const shadowFile = chunk.card.shadowFile;
+    const fresh = Boolean(shadowFile) && !existsSync(shadowFile);
+    let replaced = false;
+    try {
+      await this.landCard(agent, chunk, messages, shadowedSeqs, signal, () => {
+        replaced = true;
+      });
+    } catch (error) {
+      if (fresh && !replaced) {
+        try {
+          unlinkSync(shadowFile);
+        } catch {}
+      }
+      throw error;
+    }
+  }
+
+  async landCard(agent, chunk, messages, shadowedSeqs, signal, onReplaced) {
+    const session = agent.session;
     const summarized = await this.summarize({ messages, strataCut: { card: chunk.card } }, agent, signal);
     const planned = { start: chunk.start, end: chunk.end, seqs: shadowedSeqs, tokens: chunk.tokens, kind: "card" };
     await inBatch(session, [planned], async (batch) => {
@@ -652,6 +676,7 @@ export default class StrataEngine extends BasicCompactionEngine {
           provider: summarized.provider,
           model: summarized.model,
         });
+        onReplaced();
       } catch (error) {
         batch.fail(error);
         throw error;
@@ -720,6 +745,25 @@ export default class StrataEngine extends BasicCompactionEngine {
     return result;
   }
 
+  /**
+   * The tool call behind a result. The call index grows with the session
+   * instead of being rebuilt from every event for each result, which made a
+   * long session's restore quadratic.
+   */
+  toolCallFor(session, id) {
+    let cached = this.callIndex.get(session);
+    let events = null;
+    if (!cached || !cached.calls.has(id)) {
+      events = session?.snapshotEvents?.() || [];
+      // A shorter history means the session was rewritten: start over.
+      if (!cached || events.length < cached.seen) cached = { seen: 0, calls: new Map() };
+      indexToolCallsFrom(cached.calls, events, cached.seen);
+      cached.seen = events.length;
+      this.callIndex.set(session, cached);
+    }
+    return cached.calls.get(id) || null;
+  }
+
   rawKey(session, toolCallId) {
     return `${session?.id || DEFAULT_KEY}\0${toolCallId}`;
   }
@@ -732,7 +776,7 @@ export default class StrataEngine extends BasicCompactionEngine {
     if (this.rawSeen.get(mapKey)?.ok) return this.rawSeen.get(mapKey);
     let call = null;
     try {
-      call = indexToolCalls(session.snapshotEvents?.() || []).get(id);
+      call = this.toolCallFor(session, id);
     } catch {}
     try {
       const dir = sessionDir(shadowDirectory(key), key);
@@ -792,6 +836,44 @@ export default class StrataEngine extends BasicCompactionEngine {
     return ids;
   }
 
+  /** Re-make the raw backup of `toolCallId` from the context, if its text there is still whole. */
+  repairRaw(session, toolCallId) {
+    let event = null;
+    for (const seq of session?.surface?.nodes || []) {
+      const candidate = session.eventAt?.(seq);
+      if (candidate?.type === "tool/result" && candidate.data?.message?.toolCallId === toolCallId) {
+        event = candidate;
+        break;
+      }
+    }
+    if (!event) return false;
+    const key = session?.id || DEFAULT_KEY;
+    let call = null;
+    try {
+      call = indexToolCalls(session.snapshotEvents?.() || []).get(toolCallId);
+    } catch {}
+    const record = repairToolResult({
+      dir: sessionDir(shadowDirectory(key), key),
+      toolCallId,
+      text: messageText(event.data?.message),
+      turn: event.data?.turn,
+      name: call?.name || "",
+      pathLabel: readResultLabel(call?.name, call?.filePath, event.data?.turn),
+    });
+    if (!verifiedRaw(record).ok) return false;
+    this.rawSeen.set(this.rawKey(session, toolCallId), record);
+    if (record.repaired) this.ctx?.logger?.info?.(`strata: raw backup re-made from context before prune [${toolCallId}]`);
+    return true;
+  }
+
+  /** Once per tool result: its original could not be kept, the prune goes on. */
+  warnRawMissing(session, ids) {
+    const fresh = ids.filter((id) => !this.shadowFullWarned.has(`raw:${this.rawKey(session, id)}`));
+    if (fresh.length === 0) return;
+    for (const id of fresh) this.shadowFullWarned.add(`raw:${this.rawKey(session, id)}`);
+    this.ctx?.logger?.warn?.(`strata: no verified raw backup for ${fresh.length} tool result(s); pruning anyway so compaction can run: ${fresh.join(", ")}`);
+  }
+
   ensurePruneGuard() {
     if (this.pruneGuarded) return;
     let pruner;
@@ -810,7 +892,10 @@ export default class StrataEngine extends BasicCompactionEngine {
     function guarded(session) {
       const engine = pruner.__strataEngine;
       engine.captureSession(session);
-      return runPruneAfterCapture(engine.surfaceToolIds(session), engine.rawVerifiedSet(session), () => original(session));
+      return runPruneAfterCapture(engine.surfaceToolIds(session), engine.rawVerifiedSet(session), () => original(session), {
+        repair: (id) => engine.repairRaw(session, id),
+        onMissing: (ids) => engine.warnRawMissing(session, ids),
+      });
     }
     guarded.__strataGuarded = true;
     pruner.pruneSession = guarded;
@@ -837,6 +922,13 @@ export default class StrataEngine extends BasicCompactionEngine {
     if (this.shadowFullWarned.has(`oversize:${id}`)) return;
     this.shadowFullWarned.add(`oversize:${id}`);
     this.ctx.logger?.warn?.(`strata: 这一份备份超过上限 ${cap}，已写下，其他可删备份已清。`);
+  }
+
+  warnShadowOverCap(key, used, cap) {
+    const id = key || DEFAULT_KEY;
+    if (this.shadowFullWarned.has(`overcap:${id}`)) return;
+    this.shadowFullWarned.add(`overcap:${id}`);
+    this.ctx.logger?.warn?.(`strata: 存档已用 ${used}，超过上限 ${cap}。剩下的都是当前会话、正在运行的会话或折叠记录，不删，照常写入。`);
   }
 
   saveShadow(messages, required, shadowFile, warnKey = DEFAULT_KEY, protectPaths = []) {
@@ -867,6 +959,7 @@ export default class StrataEngine extends BasicCompactionEngine {
       this.ctx.logger?.info?.(`strata: shadow 轮换 删除 ${rotation.deleted} 个文件，腾出 ${rotation.freed} 字节，用量 ${rotation.used + incoming}/${cap}`);
     }
     if (rotation.oversize) this.warnShadowOversize(warnKey, cap);
+    else if (rotation.overCap) this.warnShadowOverCap(warnKey, rotation.used + incoming, cap);
     writeFileSync(file, body, { mode: 0o600 });
     chmodSync(file, 0o600);
     if (!existsSync(file)) throw new Error("strata: shadow backup was not written");

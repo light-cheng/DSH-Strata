@@ -40,7 +40,7 @@ original text (L0) → tool cards (L1) → model-written folds T1–T3 (L2) → 
 - **Deterministic tool cards (L1)**: at the end of each turn, the newest finished stretch of tool output is replaced by a card that keeps errors, commands, exit codes and archive pointers. No model call; the bytes before the cut stay identical, so the prefix cache keeps hitting.
 - **Model-written folds in three tiers (L2)**: the model calls `compress` with a range from `strata_status` and its own summary. A range that contains earlier folds becomes the next tier, up to T3. Folds are validated immediately and land together at turn end.
 - **Cost-aware landing**: before a fold lands, Strata weighs the one-time cache miss against the tokens it saves for the rest of the session. A small or unprofitable fold waits, and the tool result says so in its first line; above 75 % of the window folds land regardless.
-- **Tier-by-tier recovery**: `decompress` walks T3 → T2 → T1 → card → original one level at a time, or straight to the originals with `full: true`; `toFile: true` writes large restores to `.strata/restore/`.
+- **Tier-by-tier recovery**: `decompress` walks T3 → T2 → T1 → card → original one level at a time, or straight to the originals with `full: true`; `toFile: true` writes large restores to `.strata/restore/` (with a `.strata/.gitignore`, so they stay out of git).
 - **Local search**: `search_context` runs BM25 keyword search (CJK bigrams included) over fold summaries, card originals and tool output, and shows each hit's expansion path, e.g. `f9(T3) → f4(T2) → f2(T1) → raw call-7`.
 - **Reminders that watch the right number**: L1 keeps the total low, so Strata watches foldable tokens instead. It reminds the model when they grew by 50K real (provider) tokens — local estimates are converted with the session's measured ratio, which `strata_status` shows — on any step of a turn, not only when a new message arrives. An unanswered reminder comes back after another 25K (12.5K above 75 % of the window).
 - **Automatic digests when the model does not fold**: at turn end, above 50 % of the window after two unanswered reminders (or above 60 % regardless), Strata folds the oldest foldable work without calling the model, until the foldable part is about 30 % of the room left after fixed overhead (system prompt, tool definitions and similar, which no fold can touch). After a digest lands, the next waits until another 50K of foldable work has piled up (or context passes 75 %), and nothing is proposed when what is left is only fixed or protected. Each digest keeps the user messages, the start of assistant replies, every tool call with its path or command and first result line, and errors; its tag carries `auto=1` and its text says it was written by Strata. Digests are archived and restorable like any fold, never cover the live runtime context, the latest user message or the protected tail, and go through the same cost check. A pending model fold does not block them: it counts toward the target, and digests fold around it. Digests are cut per tool round (an assistant message with all its results, never split; small rounds merge), oldest first, and the walk stops before a round would take context more than half that round below the target. `strata_status` says what the last turn end did (`Automatic fold at last turn end: …`). `strata_status` counts them separately, and the dock labels them `Auto fold`.
@@ -139,7 +139,7 @@ DSH's plugin page for Strata Context has a **Strata settings** section (Web / De
 | Automatic folds | on | Strata digests the oldest work itself when reminders go unanswered |
 | Remind the model to fold | on | `STRATA_NUDGE=off` also turns it off |
 | Archive location | `<DSH_HOME>/strata` | Applies to new sessions; open sessions keep their folder |
-| Archive size warning | 1024 MB | Above it the log and `/strata detail` warn; nothing is deleted |
+| Archive size warning | 1024 MB | Above it the log and `/strata detail` warn; the warning deletes nothing (rotation at `STRATA_SHADOW_MAX_MB` is separate) |
 | Keep archives of ended sessions | 0 days (never delete) | Above 0, archives of sessions unused for that many days are deleted automatically |
 
 **Restore defaults** clears every value on the page. The values are stored in the profile's `cordis.patch.yml` under the `strata-gate` id, so headless and TUI profiles can set them there too (for example `mode: quality`). Internal knobs (cache price ratio, upgrade factor, minimum batch, L1 limits) stay environment-only.
@@ -150,7 +150,7 @@ Read-only figures live in `/strata detail`: mode and where it came from, window 
 
 ## Configuration
 
-Nothing needs to be configured; the defaults are tuned for a 1M-token window. Besides the settings page, every knob is an environment variable read when DSH starts; a variable wins over the page:
+Nothing needs to be configured; the defaults are tuned for a 1M-token window. Besides the settings page, every knob is an environment variable read when DSH starts; a variable wins over the page. A `…_PCT` variable takes a share or a percentage, like the page: `0.5` and `50` both mean half.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -178,9 +178,9 @@ Nothing needs to be configured; the defaults are tuned for a 1M-token window. Be
 | `STRATA_MAX_DEFER_TURNS` | 3 | Turn ends a small fold may wait before it is dropped |
 | `STRATA_RESTORE_MAX_CHARS` | 24000 | Inline `decompress` limit |
 | `STRATA_SHADOW_DIR` | `<DSH_HOME>/strata` | Archive root (settings page: archive location) |
-| `STRATA_ARCHIVE_MAX_MB` | 1024 | Warn when all archives together exceed this; `0` never warns; nothing is deleted |
+| `STRATA_ARCHIVE_MAX_MB` | 1024 | Warn when all archives together exceed this; `0` never warns; the warning deletes nothing |
 | `STRATA_ARCHIVE_KEEP_DAYS` | 0 | Delete archives of ended sessions unused for this many days; `0` never deletes |
-| `STRATA_SHADOW_MAX_MB` | 128 | Archive cap; the oldest sessions are rotated out first |
+| `STRATA_SHADOW_MAX_MB` | 128 | Archive cap. Above it the oldest full-text files of ended sessions are deleted; the current session, sessions open in another running DSH, and every session's fold records and card list are kept. If only those are left, writing goes on over the cap with a warning |
 | `STRATA_IGNORE_CONFLICTS` | unset | `1` skips the takeover check (not recommended) |
 
 The engine row's compaction thresholds (`thresholdRatio` 0.8, `headroomTokens` 65536, `retainTokens` 8192) can be overridden in the profile's `cordis.patch.yml` under the `compaction-strata` id.

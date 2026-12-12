@@ -89,13 +89,13 @@ test("an L2 landing failure shows in /strata detail (zh / en) with layer, id, ti
   layer.commitFold = async () => {
     throw new Error("write failed for 'C:\\Users\\me\\.dsh\\strata\\f.json' (EPERM)");
   };
-  // A stopped turn first: nothing recorded.
+  // A stopped turn first: nothing recorded, and the fold stays pending.
   const stopped = new AbortController();
   stopped.abort();
   await layer.flush(agent, stopped.signal, { force: true }).catch(() => {});
   assert.equal(lastActivityError(session.id), null);
-  assert.match(layer.propose(agent, `${run.startRef}–${end.ref} early\nearly work.`), /pending T1 fold/);
-  const again = layer.state(agent).pending[0].id;
+  assert.deepEqual(layer.state(agent).pending.map((fold) => fold.id), [id]);
+  const again = id;
   await layer.flush(agent, new AbortController().signal, { force: true });
   const error = lastActivityError(session.id);
   assert.equal(error.layer, "L2");

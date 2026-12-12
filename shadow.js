@@ -1,8 +1,12 @@
 import { closeSync, openSync, readFileSync, readSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { ROTATION_FILE } from "./lib/names.js";
 
-const PLUGIN_NAME = /^(?:(?:(?:cut|official|shadow)-\d+-[0-9a-f]{8}|raw-[0-9a-f]{16}|\d+-[0-9a-f]{8}-[0-9a-f]{8}|\d+-[0-9a-f]{8,16})\.txt|fold-f\d+\.json|cards\.json)$/;
+const PLUGIN_NAME = ROTATION_FILE;
 const SESSION_MARK = /^# strata-session (\S+)/;
+// Fold records and the card list are small and are what search_context,
+// decompress and the fold tree read; rotation never deletes them.
+const INDEX_NAME = /^(?:fold-f\d+\.json|cards\.json)$/;
 
 export function isPluginShadowName(name) {
   return PLUGIN_NAME.test(name);
@@ -31,8 +35,9 @@ function processAlive(pid) {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    // EPERM: the process exists but belongs to someone else (same rule as lib/archive.js).
+    return error?.code === "EPERM";
   }
 }
 
@@ -127,6 +132,15 @@ export function listShadowEntries(dir, alive = processAlive) {
   return entries;
 }
 
+/**
+ * Keep all archives under `cap` by deleting the oldest full-text files of
+ * sessions that are not running: legacy flat files first, then ended
+ * sessions. Never deleted: the current session's files, files of sessions
+ * another live process owns, `protectPath(s)`, and any session's fold
+ * records and card list. When only those are left the write goes ahead over
+ * the cap (`overCap`), because refusing it would drop the span's only copy.
+ * `ok` is false only when a delete failed.
+ */
 export function rotateShadow({ dir, incomingBytes, protectPath, protectPaths = [], sessionKey, cap, unlink = unlinkSync, alive = processAlive }) {
   const files = listShadowEntries(dir, alive);
   const protect = new Set([protectPath, ...protectPaths].filter(Boolean).map((path) => resolve(path)));
@@ -135,25 +149,26 @@ export function rotateShadow({ dir, incomingBytes, protectPath, protectPaths = [
   const low = Math.floor(cap * 0.8);
   const oversize = incomingBytes > cap;
   if (!oversize && used + incomingBytes <= cap) {
-    return { ok: true, deleted: 0, freed: 0, used, cap, oversize: false, failed: false };
+    return { ok: true, deleted: 0, freed: 0, used, cap, oversize: false, overCap: false, failed: false };
   }
   const legacy = [];
   const dead = [];
-  const mine = [];
   for (const file of files) {
     if (protect.has(file.path)) continue;
-    if (file.live && file.sessionKey !== current) continue;
-    if (file.legacy) legacy.push(file);
-    else if (file.sessionKey === current) mine.push(file);
-    else dead.push(file);
+    if (INDEX_NAME.test(file.name)) continue;
+    if (file.legacy) {
+      legacy.push(file);
+      continue;
+    }
+    if (file.live || file.sessionKey === current || sanitizeSessionKey(file.sessionKey) === current) continue;
+    dead.push(file);
   }
   legacy.sort(byAge);
   dead.sort(byAge);
-  mine.sort(byAge);
   let deleted = 0;
   let freed = 0;
   let failed = false;
-  for (const file of [...legacy, ...dead, ...mine]) {
+  for (const file of [...legacy, ...dead]) {
     if (!oversize && used + incomingBytes <= low) break;
     try {
       unlink(file.path);
@@ -178,12 +193,13 @@ export function rotateShadow({ dir, incomingBytes, protectPath, protectPaths = [
   }
   const fits = used + incomingBytes <= cap;
   return {
-    ok: !failed && (oversize || fits),
+    ok: !failed,
     deleted,
     freed,
     used,
     cap,
     oversize,
+    overCap: !fits,
     failed,
   };
 }

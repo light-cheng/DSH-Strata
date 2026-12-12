@@ -114,7 +114,8 @@ export function archiveUpkeep(settings = readSettings(), logger = undefined, now
   const root = archiveRootFor(settings);
   const result = { root, removed: null, totals: null, overCap: false };
   if (settings.archiveKeepDays > 0) {
-    const rows = endedArchives(root, { olderThanMs: settings.archiveKeepDays * DAY, now });
+    // Upkeep cannot see which sessions this process has open: keep every one it owns.
+    const rows = endedArchives(root, { olderThanMs: settings.archiveKeepDays * DAY, now, keepOwnedHere: true });
     if (rows.length) {
       result.removed = purgeSessions(rows);
       logger?.info?.(`strata: 已删除 ${result.removed.sessions} 个超过 ${settings.archiveKeepDays} 天未使用的会话存档（${(result.removed.bytes / 1048576).toFixed(1)} MB）。`);

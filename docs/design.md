@@ -195,7 +195,7 @@ DeepSeek 的缓存按前缀命中。规则只有一句：**改动点越靠后，
   - `raw-<toolCallId>.txt`：工具原文，在 `tool/result` 到达时写入（沿用 live-compact 的做法，也让 DSH 自带修剪器先等存档写好）；
   - `cut-*.txt`：L1 切掉的那一段（包括用户和助手的原话）；
   - `fold-<id>.json`：L2 的块，包括范围、摘要、吞掉的卡片指针、原事件 seq 列表；
-  - 目录 0700、文件 0600、有总上限（默认 128MB，从最旧的会话开始轮换，当前会话不删）。
+  - 目录 0700、文件 0600、有总上限（默认 128MB，从最旧的已结束会话开始删原文文件；当前会话、其他运行中的会话、所有会话的 `fold-f*.json` 和 `cards.json` 不删；只剩这些时照常写入并警告）。
   - 会话日志里的 `shadowedSeqs` 是第二份来源：存档被删了，也能从 DSH 日志里取回原文。
 - **工具**（参考 billion-context 的名字和语义，方便模型迁移）：
   - `compress({ content })`：同 billion-context 的单字符串格式，引用 id 用 DSH 的事件 seq，映射成短 id（如 `s01234`）；
@@ -338,7 +338,7 @@ benefit = 回收量 × 命中单价 × 预计剩余请求数
 
 - **卡片和指针里不再出现本机绝对路径**：live-compact 1.0.6 的 `pointerFor` 和 `backupHint` 还写绝对路径（README 说 1.0.3 去掉了，实际 1.0.6 代码里还在）。Strata 改成存档 id（`cut-…`、`archive:raw-….txt`），并提示用 `decompress` 取回。
 - **L∞ 摘要**：原版摘要前插一块 `[strata:full id=official-…]`，写明存档 id；存档失败也照写「没有存档成功」。
-- **`decompress toFile`** 写到会话工作目录下的 `.strata/restore/`（工作目录取最新的 `working-directory/change`，否则 session header 的 `cwd`），因为 `~/.dsh/strata` 可能在文件工具的沙箱外。
+- **`decompress toFile`** 写到会话工作目录下的 `.strata/restore/`（工作目录取最新的 `working-directory/change`，否则 session header 的 `cwd`），因为 `~/.dsh/strata` 可能在文件工具的沙箱外。目录里写一份 `.strata/.gitignore`（内容 `*`），避免被误提交。
 - **`emergencyPct` 95% 截断**：§3 表里有，§7 MVP 清单没有，没做。
 - **评测**：live-compact 仓库里没有「长填日志」「失忆对比」两套的脚本，`eval/` 是按描述重写的（fill / amnesia / recall 三套，strata 和 stock 两组）。默认只打印计划，`--run` 才真跑，每组用 `eval/.work/` 下独立的 `DSH_HOME`。**本会话没有跑。**
 - 去掉了 live-compact 的 `bin/`（指向上游的下载域名）。
