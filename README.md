@@ -139,7 +139,7 @@ DSH's plugin page for Strata Context has a **Strata settings** section (Web / De
 | Automatic folds | on | Strata digests the oldest work itself when reminders go unanswered |
 | Remind the model to fold | on | `STRATA_NUDGE=off` also turns it off |
 | Archive location | `<DSH_HOME>/strata` | Applies to new sessions; open sessions keep their folder |
-| Archive size warning | 1024 MB | Above it the log and `/strata detail` warn; nothing is deleted |
+| Archive size warning | 1024 MB | Above it the log and `/strata detail` warn; the warning deletes nothing (rotation at `STRATA_SHADOW_MAX_MB` is separate) |
 | Keep archives of ended sessions | 0 days (never delete) | Above 0, archives of sessions unused for that many days are deleted automatically |
 
 **Restore defaults** clears every value on the page. The values are stored in the profile's `cordis.patch.yml` under the `strata-gate` id, so headless and TUI profiles can set them there too (for example `mode: quality`). Internal knobs (cache price ratio, upgrade factor, minimum batch, L1 limits) stay environment-only.
@@ -178,9 +178,9 @@ Nothing needs to be configured; the defaults are tuned for a 1M-token window. Be
 | `STRATA_MAX_DEFER_TURNS` | 3 | Turn ends a small fold may wait before it is dropped |
 | `STRATA_RESTORE_MAX_CHARS` | 24000 | Inline `decompress` limit |
 | `STRATA_SHADOW_DIR` | `<DSH_HOME>/strata` | Archive root (settings page: archive location) |
-| `STRATA_ARCHIVE_MAX_MB` | 1024 | Warn when all archives together exceed this; `0` never warns; nothing is deleted |
+| `STRATA_ARCHIVE_MAX_MB` | 1024 | Warn when all archives together exceed this; `0` never warns; the warning deletes nothing |
 | `STRATA_ARCHIVE_KEEP_DAYS` | 0 | Delete archives of ended sessions unused for this many days; `0` never deletes |
-| `STRATA_SHADOW_MAX_MB` | 128 | Archive cap; the oldest sessions are rotated out first |
+| `STRATA_SHADOW_MAX_MB` | 128 | Archive cap. Above it the oldest full-text files of ended sessions are deleted; the current session, sessions open in another running DSH, and every session's fold records and card list are kept. If only those are left, writing goes on over the cap with a warning |
 | `STRATA_IGNORE_CONFLICTS` | unset | `1` skips the takeover check (not recommended) |
 
 The engine row's compaction thresholds (`thresholdRatio` 0.8, `headroomTokens` 65536, `retainTokens` 8192) can be overridden in the profile's `cordis.patch.yml` under the `compaction-strata` id.
