@@ -89,7 +89,7 @@
 
 ## 安装
 
-需要 DSH `>=0.2.1-rc.5 <0.3.0` 和 Node `>=22`。支持 Web / Desktop 预设和 headless，不支持 TUI 预设。
+需要 DSH `>=0.2.1-rc.5 <0.4.0-0` 和 Node `>=22`。支持 Web / Desktop 预设和 headless，不支持 TUI 预设。
 
 从 npm 安装（日常使用）：
 
