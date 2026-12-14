@@ -89,7 +89,7 @@ Rules: L1 only cuts raw nodes. A fold may cover raw nodes, cards and whole lower
 
 ## Installation
 
-Requires DSH `>=0.2.1-rc.5 <0.3.0` and Node `>=22`. The Web / Desktop presets and headless are supported; the TUI preset is not.
+Requires DSH `>=0.2.1-rc.5 <0.4.0-0` and Node `>=22`. The Web / Desktop presets and headless are supported; the TUI preset is not.
 
 From npm (for everyday use):
 
