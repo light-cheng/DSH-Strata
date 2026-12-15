@@ -129,7 +129,7 @@ test("strataArchive v1: exists/get available, redaction, truncation, no paths or
   assert.equal(cutRes.text.includes(homedir()), false);
   assert.equal(cutRes.text.includes("tok_secret_123456"), false);
   assert.equal(cutRes.text.includes("sk-abc1234567890"), false);
-  assert.match(cutRes.text, /<home>\/projects\/secret-repo\/app\.js/);
+  assert.match(cutRes.text, /<home>[\\/]projects[\\/]secret-repo[\\/]app\.js/);
   assert.match(cutRes.text, /\[redacted\]/);
   assert.equal("path" in cutRes, false);
   assert.equal("dir" in cutRes, false);
@@ -150,7 +150,7 @@ test("strataArchive v1: exists/get available, redaction, truncation, no paths or
   assert.equal(foldRes.status, "available");
   assert.equal(foldRes.kind, "fold");
   assert.equal(foldRes.partial, false);
-  assert.match(foldRes.summary, /<home>\/projects\/secret-repo\/app\.js/);
+  assert.match(foldRes.summary, /<home>[\\/]projects[\\/]secret-repo[\\/]app\.js/);
 });
 
 test("strataArchive v1: partial on fold, rotated on deleted child, missing on purged/invalid", async () => {
