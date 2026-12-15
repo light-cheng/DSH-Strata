@@ -350,6 +350,13 @@ export default class StrataEngine extends BasicCompactionEngine {
     return sessionDir(shadowDirectory(key), key);
   }
 
+  /** Read-only lookup of a session's pinned archive directory (does not pin unknown sessions). */
+  pinnedArchiveDir(key) {
+    const name = String(key || "");
+    if (!name || !pinnedRoots.has(name)) return null;
+    return sessionDir(pinnedRoots.get(name), name);
+  }
+
   ensureArchiveDir(key = DEFAULT_KEY) {
     const root = shadowDirectory(key);
     mkdirSync(root, { recursive: true, mode: 0o700 });

@@ -133,6 +133,7 @@ test("fold landing emits strata/fold-landed for optional consumers", async () =>
   const run = layer.snapshot(agent).runs.sort((a, b) => b.tokens - a.tokens)[0];
   layer.propose(agent, `${run.startRef}–${run.endRef} answered questions\nAnswered questions 0-2 about the build.`);
   await engine.finishTurn(agent);
+  await new Promise((resolve) => setImmediate(resolve));
   const landed = seen.find(([name]) => name === "strata/fold-landed");
   assert.ok(landed, "event emitted");
   assert.equal(landed[1].foldId, "f1");
