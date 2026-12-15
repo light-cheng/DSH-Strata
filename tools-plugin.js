@@ -6,6 +6,7 @@
 
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import { runCommand } from "./lib/command.js";
+import { readSlatePromptTerms } from "./lib/slate-terms.js";
 import { describeTakeover, takeover } from "./lib/takeover.js";
 
 export const name = "strata-tools";
@@ -41,8 +42,8 @@ function guard(toolName, body) {
   };
 }
 
-/** @param {any} layer */
-export function createStrataTools(layer) {
+/** @param {any} layer @param {any} [ctx] */
+export function createStrataTools(layer, ctx = null) {
   return [
     {
       name: "compress",
@@ -104,7 +105,7 @@ export function createStrataTools(layer) {
       },
       output: textOutput,
       isConcurrencySafe: () => true,
-      execute: guard("strata_status", (args, exec) => layer.status(exec.agent, { detail: args.detail === true })),
+      execute: guard("strata_status", (args, exec) => layer.status(exec.agent, { detail: args.detail === true, ctx })),
     },
   ];
 }
@@ -146,7 +147,7 @@ export function apply(ctx) {
     }), "strata: agent guidance");
   });
 
-  const tools = createStrataTools(layer);
+  const tools = createStrataTools(layer, ctx);
   ctx.effect(() => {
     const disposers = tools.map((tool) => ctx.tools.register(tool));
     return () => {
@@ -168,8 +169,10 @@ export function apply(ctx) {
       await layer.resolveWindow(payload.agent, payload.signal);
       const text = layer.nudge(payload.agent);
       if (!text) return decision;
+      const slateNote = readSlatePromptTerms(ctx, payload.agent?.session);
+      const body = slateNote ? `${text}\n\n[Slate project terms & rules for compress]\n${slateNote}` : text;
       const notice = createUserMessage({
-        content: [{ type: "text", text }],
+        content: [{ type: "text", text: body }],
         source: { kind: "strata", form: "notice", summary: "Strata: context can be folded" },
       });
       return { ...decision, messages: [...decision.messages, notice] };

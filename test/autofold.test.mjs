@@ -162,7 +162,8 @@ test("an automatic fold lands through the cost check, says it is a digest, and s
   // Status counts automatic digests separately.
   assert.match(layer.status(agent), /of these, automatic digests [\d.]+K? \(\d+\)/);
   assert.match(layer.status(agent), /Automatic folds: at turn end above 50% after 2 unanswered nudges, or above 60%/);
-  // Dock / Mem0 see a fold, flagged as automatic.
+  // Dock / Mem0 see a fold, flagged as automatic (emitted on setImmediate after flush).
+  await new Promise((resolve) => setImmediate(resolve));
   const landed = landedEvents.filter(([name]) => name === "strata/fold-landed");
   assert.ok(landed.length >= 1 && landed.every(([, payload]) => payload.auto === true));
   assert.equal(layer.state(agent).changes.at(-1).layer, "L2");

@@ -7,6 +7,7 @@ import { checkSettingsReset, profileDirOf } from "./lib/reset.js";
 import { profileName } from "./lib/state.js";
 import { archiveRootFor, archiveTotals, endedArchives, purgeSessions } from "./lib/archive.js";
 import { createDiagnosisService, DIAGNOSIS_SERVICE, noteConfigConflicts } from "./lib/diagnosis.js";
+import { ARCHIVE_SERVICE, createArchiveService } from "./lib/archive-service.js";
 import { setFamilySource, strataFamily } from "./lib/strata-family.js";
 
 // The settings page's Config. Loaded apart so a schemastery failure leaves
@@ -222,6 +223,13 @@ export default class StrataGate {
     // (lib/diagnosis.js): statusBlock({ lang, sessionId }) returns the block or null, never throws.
     try {
       ctx.provide(DIAGNOSIS_SERVICE, createDiagnosisService({ version }));
+    } catch {}
+    // Read-only, redacted L3 archive lookup for DSH-Slate (`strataArchive` v1, compat: 1).
+    try {
+      ctx.provide(ARCHIVE_SERVICE, createArchiveService({
+        layers: () => strataLayers(ctx),
+        fallbackRoot: () => archiveRootFor(readSettings()),
+      }));
     } catch {}
     // The settings page's "Works with" card and the two x.family_* diagnosis
     // facts: read from this context's loader and strataBudget on each call.
