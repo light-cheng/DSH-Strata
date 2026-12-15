@@ -199,6 +199,9 @@ test("strataArchive v1: partial on fold, rotated on deleted child, missing on pu
   assert.equal(rotatedRes.foldId, "f1");
   assert.match(rotatedRes.summary, /Kept fold summary/);
 
+  assert.deepEqual(archive.exists(sid, "official-foo"), { ok: false, status: "missing" });
+  assert.equal((await archive.get(sid, "official-foo")).status, "missing");
+  assert.deepEqual(archive.exists(sid, "official-1734241862-deadbeef"), { ok: false, status: "rotated" });
   for (const bad of ["../etc/passwd", "a/b", "a\\b", "sess%3A1", "cut-1-00000000", "f999"]) {
     assert.deepEqual(archive.exists(sid, bad), { ok: false, status: "missing" });
     const res = await archive.get(sid, bad);
@@ -377,12 +380,12 @@ test("compress promptTerms: appended at nudge and strata_status tails, maxChars 
   const digestWithSlate = engine.strataLayer.digest(session, runs[0]);
   assert.equal(promptCalls, callsBeforeDigest, "digest never reads slateContext");
 
-  // Standalone degradation (no slateContext or throwing slateContext): same digest, no errors.
+  // Standalone degradation (no slateContext, incompatible compat, or throwing slateContext): same digest, no errors.
   const plainEngine = new Engine(fakeContext({ contextWindow: 1_000_000 }), {});
   const plainCtx = fakeContext({
     services: {
       compaction: plainEngine,
-      slateContext: { available: () => true, promptTerms() { throw new Error("slate down"); } },
+      slateContext: { version: 1, available: () => true, promptTerms() { throw new Error("slate down"); } },
       tools: { register() { return () => {}; } },
       commands: { register() { return () => {}; } },
       systemPrompt: { section() { return () => {}; } },
@@ -392,5 +395,43 @@ test("compress promptTerms: appended at nudge and strata_status tails, maxChars 
   const digestWithoutSlate = plainEngine.strataLayer.digest(session, runs[0]);
   assert.equal(digestWithSlate, digestWithoutSlate);
   assert.doesNotMatch(plainEngine.strataLayer.status(agent, { ctx: plainCtx }), /\[Slate project terms/);
-  assert.match(redactArchiveText(`token="abcdef123456"`), /\[redacted\]/);
+
+  // Incompatible newer Slate (version 2, compat 2) must fall back to standalone via checkContract;
+  // compatible newer Slate (version 2, compat 1) keeps linking.
+  const incompatCtx = fakeContext({
+    services: {
+      slateContext: { version: 2, compat: 2, available: () => true, promptTerms: () => ({ text: "SHOULD_NOT_APPEAR" }) },
+    },
+  });
+  assert.doesNotMatch(plainEngine.strataLayer.status(agent, { ctx: incompatCtx }), /SHOULD_NOT_APPEAR/);
+  const compatCtx = fakeContext({
+    services: {
+      slateContext: { version: 2, compat: 1, available: () => true, promptTerms: () => ({ text: "COMPAT_V2_OK" }) },
+    },
+  });
+  assert.match(plainEngine.strataLayer.status(agent, { ctx: compatCtx }), /COMPAT_V2_OK/);
+
+  // Path and token redaction regression assertions.
+  const redacted = redactArchiveText([
+    'token="abcdef123456"',
+    "ghp_1234567890abcdef",
+    "github_pat_11ABCDEF0123456789",
+    "npm_1234567890abcdef",
+    "hf_1234567890abcdef",
+    "sk_live_1234567890abcdef",
+    "GH_TOKEN=my_secret_value_123",
+    "NPM_TOKEN=other_secret_123",
+    "OPENAI_API_KEY=custom_key_12345",
+    "/private/var/folders/xx/yy/tmp.log",
+    "/private/tmp/build-123.log",
+    "C:/Users/alice/work/app.js",
+  ].join("\n"));
+  for (const leaked of ["abcdef123456", "ghp_", "github_pat_", "npm_", "hf_", "sk_live_", "my_secret_value_123", "other_secret_123", "custom_key_12345", "/private", "alice"]) {
+    assert.equal(redacted.includes(leaked), false, `expected ${leaked} to be redacted in:\n${redacted}`);
+  }
+  assert.match(redacted, /GH_TOKEN=\[redacted\]/);
+  assert.match(redacted, /NPM_TOKEN=\[redacted\]/);
+  assert.match(redacted, /OPENAI_API_KEY=\[redacted\]/);
+  assert.match(redacted, /<tmp>\n<tmp>/);
+  assert.match(redacted, /^<home>\/work\/app\.js$/m);
 });
