@@ -8,6 +8,35 @@ English is the default; the Chinese version follows below.
 
 Publishing a GitHub release publishes the package to npm automatically (`.github/workflows/release.yml`, trusted publishing with provenance). The release tag must be `v` + the `package.json` version; a prerelease goes to the `next` dist-tag. If the first prerelease publish fails with a dist-tag error, publish normal releases only.
 
+### v0.5.4 — 2026-12-16
+
+A patch release that opens compatibility with DSH 0.3.x, adds trio-plugin linkage services for DSH-Slate and DSH-Mem0, and refreshes the settings page screenshots. Nothing to migrate: standalone installs behave identically, and existing archives and settings stay as they are.
+
+#### Upgrading from 0.5.3
+
+1. **Installed from the plugin marketplace:** the update shows up within a day (the marketplace syncs from npm nightly). To get it right away, uninstall Strata Context and install it again. Other installs: update the package as usual and restart DSH if it asks.
+2. **Installed with `github:`:** that way installs unreleased code from `main`. The README's "For developers" section has the steps to switch to the npm package.
+
+#### What changes for you
+
+**DSH 0.3.x compatibility (#23)**
+
+- **`engines.dsh` and `peerDependencies` expanded:** `@lightcheng/dsh-strata` now accepts `>=0.2.1-rc.5 <0.4.0-0`, and the EN/ZH README compatibility notes match.
+
+**Trio linkage with DSH-Slate & DSH-Mem0 (#24)**
+
+- **Read-only archive lookup (`strataArchive` v1, `compat: 1`):** lets DSH-Slate inspect archived folds and original source blocks safely across sessions. Resolves archived roots (`pinnedRoots`) before current settings, scrubs secrets and local path prefixes (including `/private`), distinguishes `available` / `rotated` / `missing` (with `partial: true` when only part of a fold remains), and narrows raw official-archive matching to `official-`.
+- **Fold-landed notifications (`strata/fold-landed`):** includes `archiveRef` and `createdAt`, and fires asynchronously after batch saves finish (`setImmediate`) with listener errors isolated so turn-end flushing never blocks.
+- **Active context terms without breaking prefix cache:** when DSH-Slate provides `slateContext` (`checkContract` validated), Strata appends up to 800 characters of `promptTerms` at the tail of fold reminders (`agent/pre-step`) and `strata_status` output—without touching `STRATA_GUIDANCE`, `compress`, or automatic digests.
+
+**Screenshots (#25)**
+
+- **Floating save bar & narrow view:** refreshed English and Chinese settings page screenshots (light and dark at 1280px) showing the floating save bar and updated **Works with** status, plus a new 460px narrow viewport check (`assets/screenshots/settings-zh-light-narrow.png`).
+
+#### Included PRs
+
+#23 allow DSH 0.3.x in `engines.dsh` and `peerDependencies` · #24 trio linkage services (`strataArchive` v1, `strata/fold-landed`, `slateContext.promptTerms`) · #25 refreshed floating save bar screenshots (EN/ZH, light/dark + 460px narrow view)
+
 ### v0.5.3 — 2026-12-12
 
 A patch release focused on archive safety, fold robustness, settings ergonomics, and forward-compatible family linking. The settings page gets a floating save bar, rotation no longer deletes the current session or fold records, a damaged raw backup no longer blocks DSH's compaction, and `strataBudget` adopts the shared forward-compatible version rule with DSH-Slate and DSH-Mem0. Nothing to migrate: existing installs run one quick archive scrub pass (`v3` marker) to re-stamp raw backups whose metadata went stale under `v2`.
@@ -222,6 +251,35 @@ Verification: 32 unit tests pass; real-model runs with DeepSeek V4.1 Flash recov
 ### 如何发布
 
 在 GitHub 上发布 release，就会自动发布到 npm。具体做法是 `.github/workflows/release.yml` 通过 trusted publishing 发布，并附带 provenance。release 的 tag 必须写成 `v` 加上 `package.json` 里的版本号；如果标成 prerelease，就发到 `next` 这个 dist-tag。如果第一次发 prerelease 失败，而且报错和 dist-tag 有关，以后就只发正式版。
+
+### v0.5.4 — 2026-12-16
+
+小版本更新，放宽对 DSH 0.3.x 的版本兼容范围，新增与 DSH-Slate、DSH-Mem0 配合使用的三件套联动接口，并刷新设置页悬浮保存栏截图。不需要手动迁移：单独安装时行为完全不变，原有存档和设置保留不动。
+
+#### 从 0.5.3 升级
+
+1. **从插件市场安装的：** 一天内会自动出现更新（市场每晚从 npm 同步）。想马上用，可以卸载 Strata Context 后重新安装。其他安装方式：照常更新包，DSH 提示需要重启就重启。
+2. **用 `github:` 安装的：** 这种方式会装上 `main` 上还没发版的代码。README 的「开发者用」一节写了改用 npm 包的步骤。
+
+#### 有什么变化
+
+**兼容 DSH 0.3.x（#23）**
+
+- **放宽 `engines.dsh` 与 `peerDependencies`：** `@lightcheng/dsh-strata` 的版本兼容范围放宽至 `>=0.2.1-rc.5 <0.4.0-0`，中英文 README 兼容说明同步更新。
+
+**三件套联动能力（#24）**
+
+- **只读存档读取服务（`strataArchive` v1，`compat: 1`）：** 供 DSH-Slate 安全查看折叠对应的原文存档。会先检查会话当时记录的存档位置（`pinnedRoots`）再查当前设置，输出前自动清理敏感令牌与本机路径（含 `/private` 前缀），明确区分 `available` / `rotated` / `missing`（部分子文件已轮换清理时标出 `partial: true`），并将官方归档前缀匹配收窄至 `official-`。
+- **折叠保存后异步通知（`strata/fold-landed`）：** 附带 `archiveRef` 与 `createdAt`，改在整批折叠保存完成后通过 `setImmediate` 派发并隔离监听异常，不阻塞轮末收尾。
+- **携带有效术语与规则但不破坏前缀缓存：** 当 DSH-Slate 提供经版本检查（`checkContract`）的 `slateContext` 时，Strata 仅在折叠提醒（`agent/pre-step`）与 `strata_status` 返回末尾附上最多 800 字的 `promptTerms`，不动 `STRATA_GUIDANCE`、`compress` 与自动摘录。
+
+**截图更新（#25）**
+
+- **悬浮保存栏与窄窗口图：** 刷新设置页中英 × 浅深色截图（1280px），展示底部悬浮保存栏与联动状态卡片，并新增 460px 窄窗口验证图（`assets/screenshots/settings-zh-light-narrow.png`）。
+
+#### 包含的 PR
+
+#23 放宽 DSH 0.3.x 兼容范围 · #24 三件套联动接口（`strataArchive` v1、`strata/fold-landed`、`slateContext.promptTerms`） · #25 刷新悬浮保存栏截图（中英浅深 + 460px 窄窗口）
 
 ### v0.5.3 — 2026-12-12
 
