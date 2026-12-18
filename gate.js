@@ -26,6 +26,12 @@ const PRESET_IDS = new Set([
   "standard", "ptc", "minimal", "cordis", "ops-ptc",
   "preset-standard", "preset-ptc", "preset-minimal", "preset-cordis", "preset-ops-ptc",
 ]);
+// DSH 0.3's built-in chat preset: loader row `preset-chat`, preset id `chat`
+// (dsh-web-app/presets/chat.patch.yml, also in dsh-sdk-preset). It carries the
+// stock engine like the others, but stays on stock compaction unless the
+// settings page's takeOverChatPreset is on (read when presets load, so a
+// change applies after a DSH restart).
+const CHAT_IDS = new Set(["chat", "preset-chat"]);
 const WRAPPED = Symbol.for("strata.presetRegistryWrap");
 const CORDIS_ORIGINAL = Symbol.for("cordis.original");
 export const GATE_SERVICE = "strataPresetGate";
@@ -64,8 +70,26 @@ function carriesStock(node) {
   return carriesStock(node.plugins) || (typeof node.config === "object" && carriesStock(node.config));
 }
 
+function isChat(node) {
+  if (!node || typeof node !== "object" || Array.isArray(node)) return false;
+  if (CHAT_IDS.has(node.id)) return true;
+  const config = node.config && typeof node.config === "object" && !Array.isArray(node.config) ? node.config : null;
+  return Boolean(config) && CHAT_IDS.has(config.id);
+}
+
+/** The chat preset while takeOverChatPreset is off: no rewrite, no in-place takeover, no report. */
+function leftStock(node) {
+  if (!isChat(node)) return false;
+  try {
+    return readSettings().takeOverChatPreset !== true;
+  } catch {
+    return true;
+  }
+}
+
 function isPreset(node) {
   if (!node || typeof node !== "object" || Array.isArray(node)) return false;
+  if (leftStock(node)) return false;
   if (PRESET_IDS.has(node.id)) return true;
   const config = node.config && typeof node.config === "object" && !Array.isArray(node.config) ? node.config : null;
   if (config && PRESET_IDS.has(config.id)) return true;
@@ -160,7 +184,10 @@ function stockRecords(service) {
   const rows = [];
   try {
     if (!(raw?.definitions instanceof Map)) return rows;
-    for (const [id, record] of raw.definitions) if (carriesStock(record?.config?.plugins)) rows.push({ id: String(id), record });
+    for (const [id, record] of raw.definitions) {
+      if (leftStock({ id: String(id) }) || leftStock(record?.config)) continue;
+      if (carriesStock(record?.config?.plugins)) rows.push({ id: String(id), record });
+    }
   } catch {}
   return rows;
 }
@@ -346,6 +373,7 @@ export default class StrataGate {
     // carry no stock engine, so they pass through unchanged.
     const rewriteDefinition = (definition) => {
       if (!definition || typeof definition !== "object" || !carriesStock(definition.plugins)) return definition;
+      if (leftStock(definition)) return definition;
       if (conflicted(definition)) return definition;
       const loadable = packageLoadable();
       const rewritten = rewriteNode(definition, loadable);
