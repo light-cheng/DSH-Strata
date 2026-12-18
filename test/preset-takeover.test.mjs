@@ -185,10 +185,88 @@ test("wrapPresetRegistry: through a cordis-style proxy, once, and restorable", a
   assert.equal(wrapPresetRegistry({}, rewrite), null);
 });
 
-test("runtime registration: a preset registered before the gate is reported, not silently stock", async () => {
+/** FakeRegistry plus the private revision machinery of DSH's AgentPresetRegistry. */
+class RevisionRegistry extends FakeRegistry {
+  constructor({ failOurs = false } = {}) {
+    super();
+    this.failOurs = failOurs;
+    this.collected = [];
+  }
+
+  async register(definition) {
+    this.calls.push({ self: this, definition });
+    const record = { config: definition, context: "ops-ctx", ready: Promise.resolve() };
+    this.definitions.set(definition.id, record);
+    record.ready = this.activate(record);
+    await record.ready;
+    return async () => {
+      this.definitions.delete(definition.id);
+      if (record.generation) {
+        record.generation.retired = true;
+        this.collected.push(record.generation);
+      }
+    };
+  }
+
+  async activate(record) {
+    const engine = compactionRow(record.config).name;
+    if (this.failOurs && engine === OURS) {
+      record.broken = "mount failed";
+      return;
+    }
+    record.generation = { engine, retired: false };
+  }
+
+  async collect(generation) {
+    this.collected.push(generation);
+  }
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+test("a preset registered before the gate is taken over in place; its old revision is retired", async () => {
+  const registry = new RevisionRegistry();
+  const release = await registry.register(opsDefinition());
+  const record = registry.definitions.get("ops-ptc");
+  const stock = record.generation;
+  const ctx = fakeContext({ services: { agentPresets: registry } });
+  new Gate(ctx);
+  await settle();
+  assert.equal(registry.definitions.get("ops-ptc"), record, "same record: dsh-ops' disposer still applies");
+  assert.equal(compactionRow(record.config).name, OURS);
+  assert.equal(record.generation.engine, OURS);
+  assert.equal(stock.retired, true);
+  assert.deepEqual(registry.collected, [stock]);
+  assert.equal(record.context, "ops-ctx", "still owned by the registering plugin");
+  assert.ok(ctx.logs.some((line) => /预设 ops-ptc 已换包/.test(line)));
+  assert.equal(ctx.logs.filter((line) => /在 Strata 之前注册/.test(line)).length, 0);
+  await release();
+  assert.equal(registry.definitions.has("ops-ptc"), false);
+  assert.equal(record.generation.retired, true, "the release retires the Strata revision");
+});
+
+test("a late takeover whose mount fails goes back to the working stock revision and says so", async () => {
+  const registry = new RevisionRegistry({ failOurs: true });
+  await registry.register(opsDefinition());
+  const record = registry.definitions.get("ops-ptc");
+  const stock = record.generation;
+  const config = record.config;
+  const ctx = fakeContext({ services: { agentPresets: registry } });
+  new Gate(ctx);
+  await settle();
+  assert.equal(record.config, config);
+  assert.equal(record.generation, stock);
+  assert.equal(stock.retired, false);
+  assert.equal(record.broken, undefined);
+  assert.ok(ctx.logs.some((line) => /^warn strata: 预设 ops-ptc 在 Strata 之前注册且无法就地接管/.test(line)), ctx.logs.join("\n"));
+});
+
+test("a late preset on a registry without the revision internals is reported, not silently stock", async () => {
   const registry = new FakeRegistry();
   await registry.register(opsDefinition());
   const ctx = fakeContext({ services: { agentPresets: registry } });
   new Gate(ctx);
-  assert.ok(ctx.logs.some((line) => /^warn strata: 预设 ops-ptc 在 Strata 之前注册/.test(line)), ctx.logs.join("\n"));
+  await settle();
+  assert.ok(ctx.logs.some((line) => /^warn strata: 预设 ops-ptc 在 Strata 之前注册且无法就地接管/.test(line)), ctx.logs.join("\n"));
+  assert.equal(ctx.logs.filter((line) => /在 Strata 之前注册/.test(line)).length, 1, "once, though the gate looks twice");
 });

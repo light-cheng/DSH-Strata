@@ -118,11 +118,8 @@ export function rewritePresetConfig(config, loadable = packageLoadable()) {
  * @returns {(() => void) | null} restore, or null when nothing was wrapped
  */
 export function wrapPresetRegistry(service, rewrite) {
-  if (!service || typeof service !== "object") return null;
-  let raw = service;
-  try {
-    raw = service[CORDIS_ORIGINAL] ?? service;
-  } catch {}
+  const raw = rawService(service);
+  if (!raw) return null;
   const original = raw.register;
   if (typeof original !== "function" || original[WRAPPED]) return null;
   const hadOwn = Object.hasOwn(raw, "register");
@@ -147,18 +144,73 @@ export function wrapPresetRegistry(service, rewrite) {
   };
 }
 
-/** Definitions already in the registry that still run the stock engine (registered before the gate). */
-function stockDefinitions(service) {
-  let raw = service;
+/** The service object behind cordis's traceable proxy. */
+function rawService(service) {
+  if (!service || typeof service !== "object") return null;
   try {
-    raw = service?.[CORDIS_ORIGINAL] ?? service;
-  } catch {}
-  const ids = [];
+    return service[CORDIS_ORIGINAL] ?? service;
+  } catch {
+    return service;
+  }
+}
+
+/** Records already in the registry that still run the stock engine (registered before the wrapper). */
+function stockRecords(service) {
+  const raw = rawService(service);
+  const rows = [];
   try {
-    if (!(raw?.definitions instanceof Map)) return ids;
-    for (const [id, record] of raw.definitions) if (carriesStock(record?.config?.plugins)) ids.push(String(id));
+    if (!(raw?.definitions instanceof Map)) return rows;
+    for (const [id, record] of raw.definitions) if (carriesStock(record?.config?.plugins)) rows.push({ id: String(id), record });
   } catch {}
-  return ids;
+  return rows;
+}
+
+/**
+ * Take over a preset registered before the wrapper existed (cordis may run
+ * another plugin's registration before this gate's). Uses the registry's own
+ * revision machinery, as a re-registration would: the record gets the
+ * rewritten definition and a fresh mount; Agents already bound keep the old
+ * revision until they rebind, then it is collected. The registering plugin's
+ * disposer still works on the same record. If the new mount fails, the record
+ * goes back to the stock revision it had.
+ * Relies on AgentPresetRegistry internals (DSH 0.3: `definitions`, `activate`,
+ * `collect`); returns false without touching anything when they are missing.
+ * @param {object} service - `agentPresets`, possibly a cordis proxy
+ * @param {string} id
+ * @param {(definition: object) => object} rewrite
+ * @returns {Promise<boolean>} whether the preset now runs the rewritten definition
+ */
+export async function retakePreset(service, id, rewrite) {
+  const raw = rawService(service);
+  const record = raw?.definitions instanceof Map ? raw.definitions.get(id) : undefined;
+  if (!record || typeof record !== "object" || typeof raw.activate !== "function") return false;
+  await record.ready;
+  if (raw.definitions.get(id) !== record || !carriesStock(record.config?.plugins)) return false;
+  const previous = { config: record.config, generation: record.generation, broken: record.broken };
+  const next = rewrite(record.config);
+  if (!next || next === record.config) return false;
+  record.config = next;
+  record.generation = undefined;
+  delete record.broken;
+  record.ready = Promise.resolve(raw.activate(record));
+  await record.ready;
+  if (record.generation === undefined) {
+    // The rewritten preset did not mount: keep the stock revision that worked.
+    record.config = previous.config;
+    record.generation = previous.generation;
+    if (previous.broken === undefined) delete record.broken;
+    else record.broken = previous.broken;
+    record.ready = Promise.resolve();
+    return false;
+  }
+  const old = previous.generation;
+  if (old && typeof old === "object") {
+    old.retired = true;
+    try {
+      if (typeof raw.collect === "function") await raw.collect(old);
+    } catch {}
+  }
+  return true;
 }
 
 function engineEntry(node) {
@@ -300,22 +352,38 @@ export default class StrataGate {
       report(definition.id, rewritten, loadable);
       return rewritten;
     };
-    if (typeof ctx.inject === "function") {
-      ctx.inject(["agentPresets"], (child) => {
-        let registry;
-        try {
-          registry = child?.get?.("agentPresets") ?? child?.agentPresets;
-        } catch {}
-        if (!registry) return;
-        const restore = wrapPresetRegistry(registry, rewriteDefinition);
-        if (restore) child.effect?.(() => restore, "strata: agentPresets.register");
-        // Registered before this gate: such a preset keeps the stock engine until it registers again.
-        const late = stockDefinitions(registry);
-        if (late.length > 0 && installedConflicts().length === 0) {
-          ctx.logger?.warn?.(`strata: 预设 ${late.join("、")} 在 Strata 之前注册，本次仍用原版压缩；重新启用提供该预设的插件或重启 DSH 后由 Strata 接管。`);
-        }
-      });
-    }
+    const retaken = new WeakSet();
+    const late = (id, record) => {
+      // Conflicts were already reported; Strata not loadable is reported by report().
+      if (!carriesStock(record?.config?.plugins) || installedConflicts().length > 0 || !packageLoadable()) return;
+      ctx.logger?.warn?.(`strata: 预设 ${id} 在 Strata 之前注册且无法就地接管，本次仍用原版压缩；重新启用提供该预设的插件后由 Strata 接管。`);
+    };
+    const adopt = (registry, owner) => {
+      if (!registry) return;
+      const restore = wrapPresetRegistry(registry, rewriteDefinition);
+      if (restore) owner.effect?.(() => restore, "strata: agentPresets.register");
+      // Registered before the wrapper: take it over in place, or say it stays stock.
+      for (const { id, record } of stockRecords(registry)) {
+        if (retaken.has(record)) continue;
+        retaken.add(record);
+        retakePreset(registry, id, rewriteDefinition).then(
+          (ok) => ok || late(id, record),
+          () => late(id, record),
+        );
+      }
+    };
+    const lookup = (from) => {
+      try {
+        return from?.get?.("agentPresets") ?? from?.agentPresets;
+      } catch {
+        return undefined;
+      }
+    };
+    // Now, if the registry is up: an inject callback runs only after the
+    // plugins applied in the same batch, which may register presets first.
+    adopt(lookup(ctx), ctx);
+    // And again whenever the registry (re)appears.
+    if (typeof ctx.inject === "function") ctx.inject(["agentPresets"], (child) => adopt(lookup(child), child));
     ctx.provide(GATE_SERVICE, {});
     let version = "";
     try {
