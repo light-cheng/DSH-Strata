@@ -686,13 +686,14 @@ window.__ModuleLoader__.load({
       archiveMaxMB: 1024,
       archiveKeepDays: 0,
       dockDetails: false,
+      takeOverChatPreset: false,
     }
     const FIELDS = Object.keys(DEFAULTS)
     const NUMBERS = ['autoFoldPct', 'autoFoldForcePct', 'autoFoldTargetPct', 'protectedTailPct', 'archiveMaxMB', 'archiveKeepDays']
 
     const settingsEn = {
       title: 'Strata settings',
-      subtitle: 'Saved changes apply at the next turn end or step, without a restart. STRATA_* environment variables win over this page. Read-only figures (window, archive size, official summary line) are in /strata detail.',
+      subtitle: 'Saved changes apply at the next turn end or step, without a restart (taking over the chat preset needs one). STRATA_* environment variables win over this page. Read-only figures (window, archive size, official summary line) are in /strata detail.',
       mode: 'Mode',
       modeCost: 'Cost first',
       modeQuality: 'Quality first',
@@ -721,6 +722,8 @@ window.__ModuleLoader__.load({
       nudgeHint: 'Adds a short note when there is a lot to fold. Off: folding is left to automatic digests, which then start at the auto-fold line without waiting; the compress tool stays available. STRATA_NUDGE=off also turns it off. Applies immediately.',
       dockDetails: 'Show details in the status bar',
       dockDetailsHint: 'On: the status bar always shows the full details. Off: it shows a short status, and a new notice stays for 8 seconds before moving into the hover card. Display only. Applies immediately.',
+      takeOverChatPreset: 'Take over the chat preset',
+      takeOverChatPresetHint: "Off (default): DSH's built-in chat preset keeps DSH stock compaction. On: Strata manages chat sessions too, like the other presets. Restart DSH to apply.",
       archive: 'Archive',
       archiveDir: 'Location',
       archiveDirHint: 'Empty = <DSH home>/strata. Applies to new sessions; open sessions keep their folder.',
@@ -756,7 +759,7 @@ window.__ModuleLoader__.load({
     }
     const settingsZh = {
       title: 'Strata 设置',
-      subtitle: '保存后在下一次轮末或下一步生效，不用重启。环境变量（STRATA_*）优先于这里的设置。只读信息（窗口、存档大小、官方摘要触发线）见 /strata detail。',
+      subtitle: '保存后在下一次轮末或下一步生效，不用重启（接管 chat 预设除外）。环境变量（STRATA_*）优先于这里的设置。只读信息（窗口、存档大小、官方摘要触发线）见 /strata detail。',
       mode: '模式',
       modeCost: '成本优先',
       modeQuality: '质量优先',
@@ -785,6 +788,8 @@ window.__ModuleLoader__.load({
       nudgeHint: '可折叠的内容多时给模型加一句提醒。关掉后只靠自动折叠，到自动折叠线就直接折叠、不等提醒；compress 工具仍可用。环境变量 STRATA_NUDGE=off 也能关掉。立即生效。',
       dockDetails: '底部栏显示详情',
       dockDetailsHint: '打开后底部栏一直显示完整详情；关闭时只显示简短状态，新提示会先停留 8 秒，再收进悬停时的浮窗。只影响显示。立即生效。',
+      takeOverChatPreset: '接管 chat 预设',
+      takeOverChatPresetHint: '关闭（默认）时，DSH 内置的 chat 预设继续用官方压缩；打开后 chat 会话也和其他预设一样由 Strata 管理。重启 DSH 后生效。',
       archive: '存档',
       archiveDir: '存档位置',
       archiveDirHint: '留空 = <DSH 主目录>/strata。对新会话生效；已打开的会话继续用原来的文件夹。',
@@ -1070,6 +1075,7 @@ window.__ModuleLoader__.load({
           h(SToggle, { label: t('autoFold'), hint: t('autoFoldHint'), checked: draft.autoFold !== false, disabled: !writable, onChange: set('autoFold') }),
           h(SToggle, { label: t('nudge'), hint: t('nudgeHint'), checked: draft.nudge !== false, disabled: !writable, onChange: set('nudge') }),
           h(SToggle, { label: t('dockDetails'), hint: t('dockDetailsHint'), checked: draft.dockDetails === true, disabled: !writable, onChange: set('dockDetails') }),
+          h(SToggle, { label: t('takeOverChatPreset'), hint: t('takeOverChatPresetHint'), checked: draft.takeOverChatPreset === true, disabled: !writable, onChange: set('takeOverChatPreset') }),
         ),
         h(
           'section',
