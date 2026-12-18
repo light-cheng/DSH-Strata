@@ -93,8 +93,42 @@ const UnavailableCompaction = CompactionEngine
   }
   : null;
 
+/** What the entry needs even when no engine class loaded (the DSH 0.2 stock list). */
+const BASE_INJECT = ["llm", "tokenMeter", "sessions"];
+
+/** @param {any} inject @returns {[string, boolean][]} [name, required] pairs. */
+function injectEntries(inject) {
+  if (Array.isArray(inject)) return inject.map((name) => [String(name), true]);
+  if (!inject || typeof inject !== "object") return [];
+  if (Array.isArray(inject.required) || Array.isArray(inject.optional)) {
+    return [
+      ...(inject.required || []).map((name) => [String(name), true]),
+      ...(inject.optional || []).map((name) => [String(name), false]),
+    ];
+  }
+  return Object.entries(inject).map(([name, spec]) => [name, spec?.required !== false]);
+}
+
+/**
+ * The entry's inject list: the baseline plus whatever the engine classes it
+ * may construct declare. The entry, not the engine, is the plugin cordis
+ * sees, so a service the stock engine reads in its constructor must be
+ * declared here. DSH 0.3 added `sessionProjections`; a fixed copy of the 0.2
+ * list made cordis refuse it at the root, the root engine fell back to
+ * "unavailable", and the tools row registered nothing (issue #28).
+ * @param {...any} classes - engine classes (null when they failed to load).
+ */
+export function entryInject(...classes) {
+  const merged = new Map(BASE_INJECT.map((name) => [name, true]));
+  for (const cls of classes) {
+    for (const [name, required] of injectEntries(cls?.inject)) merged.set(name, (merged.get(name) ?? false) || required);
+  }
+  if ([...merged.values()].every(Boolean)) return [...merged.keys()];
+  return Object.fromEntries([...merged].map(([name, required]) => [name, { required }]));
+}
+
 export default class StrataEntry {
-  static inject = ["llm", "tokenMeter", "sessions"];
+  static inject = entryInject(Stock, Engine);
   static Config = Stock?.Config || Engine?.Config;
 
   constructor(ctx, config) {
