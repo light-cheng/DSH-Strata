@@ -67,9 +67,10 @@ test("a phase with scattered replacements is one row: one summary up front, an e
   assert.equal(session.events.at(-1).data.error, undefined);
   const rows = chatRows(session);
   assert.equal(rows.length, 1);
-  assert.equal(rows[0].tokens, 102 + 104 + 106, "totals in the line");
-  assert.equal(rows[0].items, 1, "scattered ranges: DSH counts the first range only");
-  assert.match(rows[0].text, /清理了 3 份过期的运行时上下文，共 3 条记录，约 312 tokens/);
+  assert.equal(rows[0].items, 1, "scattered ranges: DSH can count one contiguous span only");
+  assert.equal(rows[0].tokens, 106, "the row's tokens count the same span as its items");
+  assert.match(rows[0].text, /^清理过期信息：去掉了 3 份已被新版本取代的运行环境信息，共 3 条记录，约 312 tokens。/);
+  assert.match(rows[0].text, /上面一行只统计了其中连续的一段（1 条，约 106 tokens）/);
   assert.doesNotMatch(rows[0].text, /archive|<strata|不是新指令|model-facing/);
 });
 
@@ -86,7 +87,8 @@ test("back-to-back ranges: the summary names the whole hull, so DSH shows the tr
   assert.equal(rows.length, 1);
   assert.equal(rows[0].items, 6);
   assert.equal(rows[0].tokens, 5000);
-  assert.match(rows[0].text, /^Strata tidied what the model sees: folded 2 earlier stretch\(es\) \(f2, f1\); 6 records, about 5\.0K tokens\./);
+  assert.match(rows[0].text, /^Model fold: turned 2 earlier stretch\(es\) into summaries; 6 records, about 5\.0K tokens\. The conversation shown here/);
+  assert.doesNotMatch(rows[0].text, /f1|f2|counts only one/, "whole batch counted: no ids, no partial note");
 });
 
 test("nested calls share the open phase; a single replacement is still one valid compaction", async () => {
@@ -119,8 +121,51 @@ test("nothing landed: no row (end carries the error); an empty phase writes noth
   assert.equal(quiet.events.length, 1);
 });
 
-test("the people line in both languages", () => {
-  const items = [{ kind: "fold", tokens: 9000, label: "f3", seqs: [1, 2] }, { kind: "fold", tokens: 4268, label: "f4", seqs: [3] }, { kind: "card", tokens: 500, seqs: [4] }];
-  assert.equal(describeItems(items, "zh"), "Strata 整理了模型看到的上下文：折叠了 2 段较早的内容（f3, f4），把 1 段旧工具输出压成了卡片，共 4 条记录，约 13.8K tokens。这里的对话记录没有变，原文在本地存档里，需要时可以取回。");
-  assert.match(describeItems(items, "en"), /^Strata tidied what the model sees: folded 2 earlier stretch\(es\) \(f3, f4\); turned 1 older tool output\(s\) into a card; 4 records, about 13\.8K tokens\./);
+test("scattered ranges: the row names the largest contiguous block, items and tokens from that block", async () => {
+  const session = sessionWith(8);
+  // 1 alone, then 4–6 back to back as two folds, then 8 alone.
+  const items = [
+    { start: 8, end: 8, seqs: [8], tokens: 800, kind: "fold", label: "f4" },
+    { start: 5, end: 6, seqs: [5, 6], tokens: 1100, kind: "fold", label: "f3" },
+    { start: 4, end: 4, seqs: [4], tokens: 400, kind: "fold", label: "f2" },
+    { start: 1, end: 1, seqs: [1], tokens: 100, kind: "fold", label: "f1" },
+  ];
+  await inBatch(session, items, async (batch) => {
+    for (const item of items) land(session, batch, item);
+  }, { language: "zh" });
+  assertShadowPrices(session);
+  const [row] = chatRows(session);
+  assert.equal(row.items, 3);
+  assert.equal(row.tokens, 1500);
+  assert.match(row.text, /^模型折叠：把 4 段较早内容折成了摘要，共 5 条记录，约 2\.4K tokens。/);
+  assert.match(row.text, /上面一行只统计了其中连续的一段（3 条，约 1\.5K tokens）：DSH 每行只能标一段连续的记录。/);
+});
+
+test("the people line: a label per kind, turns and topics instead of fold ids", () => {
+  const turns = new Map([[1, 1], [2, 2], [3, 4], [4, 4]]);
+  const turnOf = (seq) => turns.get(seq);
+  const folds = [
+    { kind: "fold", tokens: 9000, label: "f3", topic: "build fix", seqs: [1, 2] },
+    { kind: "fold", tokens: 4268, label: "f4", topic: "dependency bump", seqs: [3] },
+  ];
+  assert.equal(describeItems(folds, "zh", { turnOf }), "模型折叠：把第 1–4 轮的 2 段较早内容折成了摘要（主题：build fix、dependency bump），共 3 条记录，约 13.3K tokens。这里显示的对话没有变；原文在本地存档，需要时模型可以取回。");
+  assert.equal(describeItems(folds, "en", { turnOf }), "Model fold: turned 2 earlier stretch(es) from turns 1–4 into summaries (topics: build fix, dependency bump); 3 records, about 13.3K tokens. The conversation shown here is unchanged; the originals are in the local archive, and the model can restore them when needed.");
+  // 81 automatic folds: no ids, no English digest topics, one line.
+  const many = Array.from({ length: 81 }, (_, index) => ({ kind: "fold", auto: true, tokens: 3000, label: `f${81 - index}`, topic: "automatic digest (6 messages)", seqs: [index * 2 + 1, index * 2 + 2] }));
+  const autoLine = describeItems(many, "zh", { turnOf: (seq) => Math.ceil(seq / 14) });
+  assert.equal(autoLine, "自动折叠：把第 1–12 轮的 81 段较早内容折成了摘要，共 162 条记录，约 243.0K tokens。这里显示的对话没有变；原文在本地存档，需要时模型可以取回。");
+  assert.doesNotMatch(autoLine, /f\d|automatic digest/);
+  // More than three topics: three and a count.
+  const five = ["a", "b", "c", "d", "e"].map((topic, index) => ({ kind: "fold", tokens: 100, topic, seqs: [index + 1] }));
+  assert.match(describeItems(five, "zh"), /（主题：a、b、c 等 5 个）/);
+  assert.match(describeItems(five, "en"), /\(topics: a, b, c and 2 more\)/);
+  // Mixed automatic and model folds: plain "Fold".
+  assert.match(describeItems([{ ...folds[0], auto: true }, folds[1]], "en"), /^Fold: /);
+  // The three kinds read differently from the first words.
+  const card = describeItems([{ kind: "card", tokens: 3171, seqs: [1, 2, 3, 4] }], "zh", { turnOf: () => 2 });
+  const dropped = describeItems([1, 2, 3, 4, 5, 6].map((seq) => ({ kind: "dropped", tokens: 1196, seqs: [seq] })), "zh");
+  assert.equal(card, "工具输出压成卡片：把第 2 轮的 1 段旧工具输出换成了简短卡片，共 4 条记录，约 3.2K tokens。这里显示的对话没有变；原文在本地存档，需要时模型可以取回。");
+  assert.equal(dropped, "清理过期信息：去掉了 6 份已被新版本取代的运行环境信息，共 6 条记录，约 7.2K tokens。这里显示的对话没有变；原文在本地存档，需要时模型可以取回。");
+  assert.match(describeItems([{ kind: "card", tokens: 3171, seqs: [1] }], "en"), /^Tool output to card: replaced 1 older tool output\(s\) with a short card; 1 records, about 3\.2K tokens\./);
+  assert.match(describeItems([{ kind: "dropped", tokens: 10, seqs: [1] }], "en"), /^Stale info cleared: removed 1 runtime-context snapshot\(s\) that newer ones replaced; 1 records/);
 });
