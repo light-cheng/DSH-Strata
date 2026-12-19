@@ -2,6 +2,7 @@
 // L1/L2 failure in /strata detail, a neutral dock state for failed polls,
 // fold-boundary refs that read backwards, payback in the ledger, and proof that
 // the cost preset never lands a model fold mid-turn.
+import "./helpers/isolated-home.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

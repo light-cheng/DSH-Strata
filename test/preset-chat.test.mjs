@@ -2,6 +2,7 @@
 // `chat`, dsh-web-app/presets/chat.patch.yml) stays on stock compaction unless
 // the settings page's `takeOverChatPreset` is on. Every other preset is taken
 // over as before (#27 / #31).
+import "./helpers/isolated-home.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

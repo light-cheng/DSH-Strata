@@ -1,3 +1,4 @@
+import "./helpers/isolated-home.mjs";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -1,3 +1,4 @@
+import "./helpers/isolated-home.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { l1MayCut, l2MayFold, parseSeqRef, parseStratumTag, seqRef, stratumOf, stratumTag } from "../lib/stratum.js";

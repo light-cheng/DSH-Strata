@@ -1,5 +1,6 @@
 // The next-round thunder path (STRATA_THUNDER=1): when to attach the cached
 // prefix, and the reduced request it sends otherwise.
+import "./helpers/isolated-home.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildSendLess, decideThunder, sharedPrefixLength } from "../thunder.js";

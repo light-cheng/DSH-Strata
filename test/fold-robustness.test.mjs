@@ -3,6 +3,7 @@
 // leaves no archive file behind, cleanup never takes a session this process
 // still has, search reads only what changed, and a full restore says when a
 // tool original is missing. Throwaway archives only.
+import "./helpers/isolated-home.mjs";
 import assert from "node:assert/strict";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

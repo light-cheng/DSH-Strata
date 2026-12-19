@@ -1,6 +1,7 @@
 // Archive integrity: rotation keeps what restore needs, a broken raw backup
 // never blocks the host's compaction, and the one-time scrub keeps raw
 // backups' meta records true. Throwaway archives only.
+import "./helpers/isolated-home.mjs";
 import assert from "node:assert/strict";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

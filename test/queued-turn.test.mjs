@@ -4,6 +4,7 @@
 // runtime-context sweep, dock usage) must still run once per turn, at the next
 // turn's first pre-step. Also: ledger figures that were written as 0, and the
 // token estimate on a meter without `estimateText` (DSH 0.2 / 0.3).
+import "./helpers/isolated-home.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

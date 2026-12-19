@@ -2,6 +2,7 @@
 // cordis's traceable proxy, a plugin registering a preset later (as dsh-ops
 // does) gets the rewritten definition, and the registry still sees the
 // caller's context as `this.ctx`.
+import "./helpers/isolated-home.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Context, Service } from "@deepseek-ai/cordis";
