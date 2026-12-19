@@ -265,6 +265,17 @@ test("cost preset: a pending model fold never lands mid-turn, even far above the
   for (let t = 0; t < 3; t += 1) turn(session, `old${t}`, 6, 8_000);
   session.append("turn/end", { reason: { kind: "completed" } });
   session.append("turn/start", { turn: "long" });
+  // The long turn's first pre-step catches up the earlier turn end (issue #29); nothing is pending yet.
+  {
+    const stock = Object.getPrototypeOf(Engine.prototype);
+    const original = stock.compactIfNeeded;
+    stock.compactIfNeeded = async () => null;
+    try {
+      await engine.compactIfNeeded(agent, "pressure", new AbortController().signal);
+    } finally {
+      stock.compactIfNeeded = original;
+    }
+  }
   addUser(session, "one long turn");
   for (let i = 0; i < 6; i += 1) addToolRound(session, { command: `step ${i}`, output: filler(`l${i}`, 8_000) });
   const run = layer.snapshot(agent).runs.sort((a, b) => a.start - b.start)[0];
@@ -301,9 +312,11 @@ test("a real DSH agent refuses maintenance while a turn is driving, so a turn-en
   const types = readFileSync(new URL("../node_modules/@deepseek-ai/dsh-agent/lib/types/runtime-types.d.ts", import.meta.url), "utf8");
   assert.match(types, /Run one non-turn maintenance task from the true idle phase/);
   assert.match(types, /@throws synchronously when turn-driving or another maintenance task already owns the agent/);
-  // The engine's only L2 flush paths: finishTurn (agent idle, via runMaintenance) and midTurnFold (off in cost).
+  // The engine's only L2 flush paths: finishTurn (agent idle, via runMaintenance; or a queued
+  // turn's catch-up at the next turn's pre-step, issue #29) and midTurnFold (off in cost).
   const source = readFileSync(new URL("../index.js", import.meta.url), "utf8");
   assert.equal((source.match(/layer\.turnEnd\(/g) || []).length, 1);
-  assert.match(source, /agent\.runMaintenance\(async \(agentSignal\) => \{\r?\n\s+const op = AbortSignal\.any/);
+  assert.match(source, /if \(inline\) await work\(outer \?\? new AbortController\(\)\.signal\);\r?\n\s+else await agent\.runMaintenance\(work\);/);
+  assert.equal((source.match(/inline: true/g) || []).length, 1, "inline only from catchUpTurnEnd");
   assert.equal(translator("zh")("detail.lastError"), "上次失败");
 });

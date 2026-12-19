@@ -96,6 +96,37 @@ function sessionKey(agent) {
   return typeof id === "string" && id.length > 0 ? id : DEFAULT_KEY;
 }
 
+/**
+ * Tokens of a measurement's surface from the node `seq` to the end (0 when it is not there).
+ * @param {{ nodes?: readonly { seq: number, tokens: number }[] } | null} measurement
+ * @param {number | undefined} seq
+ */
+function tokensFromSeq(measurement, seq) {
+  const nodes = measurement?.nodes || [];
+  const from = nodes.findIndex((node) => node.seq === seq);
+  if (from < 0) return 0;
+  let tokens = 0;
+  for (let at = from; at < nodes.length; at += 1) tokens += Number(nodes[at].tokens) || 0;
+  return tokens;
+}
+
+/**
+ * The session's last `turn/end` (its seq) and whether any turn has completed.
+ * The seq identifies one turn end, so each gets one finishTurn (issue #29).
+ * @param {any[]} events
+ * @returns {{ seq: number, completed: boolean }}
+ */
+export function lastTurnEnd(events) {
+  let seq = 0;
+  for (let at = events.length - 1; at >= 0; at -= 1) {
+    const event = events[at];
+    if (event?.type !== "turn/end") continue;
+    if (!seq) seq = Number.isInteger(event.seq) ? event.seq : at + 1;
+    if (event.data?.reason?.kind === "completed") return { seq, completed: true };
+  }
+  return { seq, completed: false };
+}
+
 function tightenShadow(dir) {
   try {
     chmodSync(dir, 0o700);
@@ -304,6 +335,11 @@ export default class StrataEngine extends BasicCompactionEngine {
   /** L1 spans a check refused (cut rejected): key → { forced, reason }. See finishTurn. */
   rejectedSpans = new Map();
   pruneGuarded = false;
+  /** Seq of each session's newest `turn/end` seen live (catchUpTurnEnd). */
+  liveTurnEnds = new WeakMap();
+  /** Sessions with a dock-usage publish already scheduled (scheduleUsage). */
+  usageScheduled = new WeakSet();
+  pendingCuts = null;
   /** Marker other plugin rows use to recognize this engine behind ctx.compaction. */
   strataLayer = null;
 
@@ -319,22 +355,41 @@ export default class StrataEngine extends BasicCompactionEngine {
       ctx.effect(() => async () => {
         await Promise.allSettled(pendingCuts);
       });
+      this.pendingCuts = pendingCuts;
       ctx.on("session/event", (session, event) => {
+        if (event?.type === "turn/end") {
+          if (session && Number.isInteger(event.seq)) this.liveTurnEnds.set(session, event.seq);
+          return;
+        }
         if (event?.type !== "tool/result") return;
         this.captureOne(session, event);
       });
+      // A turn end normally lands here. With a next-turn message queued, DSH
+      // 0.3 opens the next turn at once and never reports idle (agent-loop
+      // `turn()`: `if (!this.inbox.hasPending) return false`); that turn end
+      // is caught up at the next pre-step instead (catchUpTurnEnd).
       ctx.on("agent/status", ({ agent, status }) => {
         if (status !== "idle") return;
         const state = this.stateFor(agent);
         if (state.warming) return;
-        const done = agent.session.snapshotEvents().some((event) => event.type === "turn/end" && event.data?.reason?.kind === "completed");
-        if (!done) return;
+        const end = lastTurnEnd(agent.session.snapshotEvents());
+        if (!end.completed || end.seq <= state.finishedSeq) return;
         state.warming = true;
-        const job = this.finishTurn(agent).finally(() => {
+        const job = this.finishTurn(agent, { turnEndSeq: end.seq }).finally(() => {
           state.warming = false;
           pendingCuts.delete(job);
         });
         pendingCuts.add(job);
+      });
+      // Registered after the stock pressure hook, so a queued turn end is
+      // usually caught up already (compactIfNeeded); this one covers a stock
+      // hook that did not call it, and keeps the dock's usage current per step.
+      ctx.on("agent/pre-step", async ({ agent, signal }, next) => {
+        try {
+          await this.catchUpTurnEnd(agent, signal);
+        } catch {}
+        this.scheduleUsage(agent);
+        return next();
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -381,6 +436,8 @@ export default class StrataEngine extends BasicCompactionEngine {
       key,
       liveAgent: null,
       warming: false,
+      /** Seq of the last `turn/end` whose turn-end work ran (or was found to have nothing to do). */
+      finishedSeq: 0,
       localOnly: false,
       approvedCard: null,
       lastPrefix: "",
@@ -409,13 +466,69 @@ export default class StrataEngine extends BasicCompactionEngine {
     return planMessages(messages);
   }
 
-  async finishTurn(agent) {
+  /**
+   * Turn-end work for a turn that ended without the agent going idle (issue
+   * #29): a queued next-turn message makes DSH open the next turn right after
+   * `turn/end`. Runs at that turn's pre-step, awaited, so the driver is parked
+   * in the pre-step waterfall: nothing else appends to the session, the queued
+   * message is claimed but not yet on the surface, and compaction events name
+   * the open turn (lib/marker.js) as DSH requires. Runs at most once per turn
+   * end; the idle path and this one share `state.finishedSeq`.
+   * @param {any} agent
+   * @param {AbortSignal} [signal] - the step's signal; a stop aborts the work.
+   */
+  async catchUpTurnEnd(agent, signal) {
+    const session = agent?.session;
+    if (!session || signal?.aborted) return;
+    const seen = this.liveTurnEnds.get(session);
+    if (!seen) return;
+    const state = this.stateFor(agent);
+    if (state.warming || seen <= state.finishedSeq) return;
+    const end = lastTurnEnd(session.snapshotEvents());
+    if (!end.completed || end.seq <= state.finishedSeq) {
+      state.finishedSeq = Math.max(state.finishedSeq, seen);
+      return;
+    }
+    state.warming = true;
+    const job = this.finishTurn(agent, { turnEndSeq: end.seq, inline: true, signal });
+    this.pendingCuts?.add(job);
+    try {
+      await job;
+    } finally {
+      state.warming = false;
+      this.pendingCuts?.delete(job);
+    }
+  }
+
+  /** Publish the dock's usage after the current tick (coalesced per session): it follows each step, not only turn ends. */
+  scheduleUsage(agent) {
+    const session = agent?.session;
+    if (!session || this.usageScheduled.has(session)) return;
+    this.usageScheduled.add(session);
+    const timer = setTimeout(() => {
+      this.usageScheduled.delete(session);
+      this.publishUsage(agent).catch(() => {});
+    }, 0);
+    timer.unref?.();
+  }
+
+  /**
+   * Turn-end work: land folds, cut an L1 card, sweep stale runtime context,
+   * publish the dock's usage.
+   * @param {any} agent
+   * @param {{ turnEndSeq?: number, inline?: boolean, signal?: AbortSignal }} [options]
+   *   `inline`: run in the caller's open turn (catchUpTurnEnd) instead of
+   *   `agent.runMaintenance`, which DSH refuses while a turn is driving.
+   *   `turnEndSeq`: the turn end this handles, so it is not handled twice.
+   */
+  async finishTurn(agent, { turnEndSeq, inline = false, signal: outer } = {}) {
     const state = this.stateFor(agent);
     const signal = AbortSignal.timeout(30000);
     const sessionId = agent.session?.id;
     markBusy(sessionId, true);
     try {
-      await agent.runMaintenance(async (agentSignal) => {
+      const work = async (agentSignal) => {
+        if (Number.isInteger(turnEndSeq)) state.finishedSeq = Math.max(state.finishedSeq, turnEndSeq);
         const op = AbortSignal.any([agentSignal, signal]);
         // ① L2: land pending folds first (design §2.2), one flush per turn.
         const layer = this.strataLayer;
@@ -560,7 +673,9 @@ export default class StrataEngine extends BasicCompactionEngine {
           const message = error instanceof Error ? error.message : String(error);
           this.ctx.logger?.warn?.(`strata stale-context sweep skipped: ${message}`);
         }
-      });
+      };
+      if (inline) await work(outer ?? new AbortController().signal);
+      else await agent.runMaintenance(work);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.ctx.logger?.warn?.(`strata after-turn skipped: ${message}`);
@@ -708,6 +823,17 @@ export default class StrataEngine extends BasicCompactionEngine {
     state.liveAgent = agent;
     state.localOnly = false;
     this.ensurePruneGuard();
+    // A turn that ended without idle (queued next turn, issue #29) gets its
+    // turn-end work first, as it would have before this turn opened; L∞ below
+    // then sees the folded context, as after an idle turn end.
+    if (trigger === "pressure") {
+      try {
+        await this.catchUpTurnEnd(agent, signal);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        this.ctx.logger?.warn?.(`strata turn-end catch-up skipped: ${message}`);
+      }
+    }
     // Quality preset: digests of earlier turns land before a step, ahead of L∞
     // (which then runs only if they were not enough).
     if (trigger === "pressure" && this.strataLayer?.settings.midTurnFold && !signal?.aborted) {
@@ -727,6 +853,12 @@ export default class StrataEngine extends BasicCompactionEngine {
         this.ctx.logger?.warn?.(`strata mid-turn fold skipped: ${message}`);
       }
     }
+    // The surface before an official summary, for its ledger entry: it
+    // re-bills everything from its start (economics.js tokensFromStart).
+    let measuredBefore = null;
+    try {
+      measuredBefore = this.ctx.tokenMeter?.measure?.(agent.session) ?? null;
+    } catch {}
     let result;
     try {
       result = await super.compactIfNeeded(agent, trigger, signal);
@@ -747,7 +879,7 @@ export default class StrataEngine extends BasicCompactionEngine {
       throw error;
     }
     if (result) {
-      this.strataLayer?.recordChange(agent, { layer: "L∞", id: "official", start: result.shadowedRange?.start ?? 0, tokensFromStart: 0, reclaimed: result.shadowedTokenCount || 0 });
+      this.strataLayer?.recordChange(agent, { layer: "L∞", id: "official", start: result.shadowedRange?.start ?? 0, tokensFromStart: tokensFromSeq(measuredBefore, result.shadowedRange?.start), reclaimed: result.shadowedTokenCount || 0 });
     }
     return result;
   }
