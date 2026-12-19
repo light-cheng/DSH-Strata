@@ -8,6 +8,44 @@ English is the default; the Chinese version follows below.
 
 Publishing a GitHub release publishes the package to npm automatically (`.github/workflows/release.yml`, trusted publishing with provenance). The release tag must be `v` + the `package.json` version; a prerelease goes to the `next` dist-tag. If the first prerelease publish fails with a dist-tag error, publish normal releases only.
 
+### v0.5.5 — 2026-12-19
+
+A patch release that fixes four issues reported on DSH 0.3: Strata's tools register again on DSH 0.3, dsh-ops' OPS (PTC) preset and other presets registered at runtime are taken over, turn-end work is no longer skipped when the next message is queued, and the "Context compacted" row and the dock say what they mean. Nothing to migrate: settings and archives stay as they are, and a session switched between presets keeps its earlier cards and folds.
+
+#### Upgrading from 0.5.4
+
+1. **Installed from the plugin marketplace:** the update shows up within a day (the marketplace syncs from npm nightly). To get it right away, uninstall Strata Context and install it again. Other installs: update the package as usual and restart DSH if it asks.
+2. **Installed with `github:`:** that way installs unreleased code from `main`. The README's "For developers" section has the steps to switch to the npm package.
+
+#### What changes for you
+
+**Strata tools on DSH 0.3 (#32, fixes #28)**
+
+- **Tools, guidance and reminders are back:** on DSH 0.3 the root Strata engine could not start (`cannot get property "sessionProjections" without inject`), so the model never saw `compress`, `decompress`, `search_context` or `strata_status`, the Strata guidance in the system prompt, or the `[strata]` fold reminders; only preset engines' automatic folds ran. Strata's entry now injects every service the stock engine declares, so all of them work on DSH 0.3. DSH 0.2 behaves as before.
+
+**dsh-ops OPS (PTC) and other runtime presets (#31, fixes #27)**
+
+- **Runtime-registered presets are taken over:** Strata now also takes over presets that a plugin registers at runtime through `agentPresets.register`, such as dsh-ops' **OPS (PTC)** (`ops-ptc`). Any agent preset carrying the stock compaction engine is recognised by its shape, so future third-party presets need no Strata update. A preset registered before Strata loads is switched over in place; if that fails it stays on the stock engine and a warning is logged.
+- **Switching presets keeps the record:** the archive belongs to the session, not the preset. After switching a session (for example PTC → OPS (PTC)), earlier cards and folds stay readable and restorable, new cards join the same index, and fold numbering continues.
+- **The chat preset stays stock by default:** DSH 0.3's built-in **chat** preset keeps DSH's stock compaction, and its sessions do not go through Strata at all: no cards, folds, archive or fold reminders. Now that the root engine starts on DSH 0.3 (#28), it leaves alone any session whose preset runs another compaction engine. To have Strata manage it too, turn on **Take over the chat preset** on the settings page (or set `STRATA_TAKE_OVER_CHAT_PRESET=1`) and restart DSH.
+
+**Turn-end work when a message is queued (#34, fixes #29)**
+
+- **No more skipped turn ends:** when you queue the next message before a turn finishes, DSH starts the next turn without going idle, and Strata used to skip that turn end entirely: no automatic fold even past the force line, no L1 card, no stale-context sweep. Strata now catches up at the first step of the next turn, before DSH's official summary, once per turn end.
+- **Dock follows each step:** the dock's context figure now updates every step, instead of showing the last turn end's value.
+- **More accurate ledger:** stale-context sweeps and DSH's official summary now record the re-billing they cause (they used to record none, so "saved" read high), and token estimates use DSH's meter (`estimateMessage`) instead of a characters ÷ 4 guess.
+
+**Readable "Context compacted" rows and honest dock text (#33, fixes #30)**
+
+- **Count and tokens agree:** the row's item count and token figure now describe the same span (the largest back-to-back block of the batch). When the batch is larger than what the row can mark, the expanded body says so and gives the batch totals.
+- **Bodies say what happened:** each body starts with the kind of tidy-up (**Automatic fold**, **Model fold**, **Tool output to card**, **Stale info cleared**), then the turn range and up to three topics, instead of a list of fold ids.
+- **Dock wording:** "saved" is labelled an estimate counted since DSH started, and "tidied N×" counts landings (`~120K saved, estimated (tidied 3× since DSH started)`). The hover's next line now matches what Strata does: it reminds the model when foldable content grows by about 50K, not at 50% usage. `/strata detail` explains reclaimed room, estimated net saving and projected net saving.
+- **README:** the preset list mentions third-party and runtime presets (#31); the dock description explains the estimate (#33). The settings-page screenshots are retaken to show the new chat switch; the dock screenshots still match (the idle line and the next-tidy line they show did not change), so they are not retaken.
+
+#### Included PRs
+
+#31 take over dsh-ops OPS (PTC) and runtime-registered presets · #32 register Strata tools on DSH 0.3 (`sessionProjections` inject) · #33 readable compaction rows and honest dock copy · #34 run turn-end work when a queued next turn skips idle
+
 ### v0.5.4 — 2026-12-16
 
 A patch release that opens compatibility with DSH 0.3.x, adds trio-plugin linkage services for DSH-Slate and DSH-Mem0, and refreshes the settings page screenshots. Nothing to migrate: standalone installs behave identically, and existing archives and settings stay as they are.
@@ -251,6 +289,44 @@ Verification: 32 unit tests pass; real-model runs with DeepSeek V4.1 Flash recov
 ### 如何发布
 
 在 GitHub 上发布 release，就会自动发布到 npm。具体做法是 `.github/workflows/release.yml` 通过 trusted publishing 发布，并附带 provenance。release 的 tag 必须写成 `v` 加上 `package.json` 里的版本号；如果标成 prerelease，就发到 `next` 这个 dist-tag。如果第一次发 prerelease 失败，而且报错和 dist-tag 有关，以后就只发正式版。
+
+### v0.5.5 — 2026-12-19
+
+小版本更新，修复 DSH 0.3 上报告的四个问题：Strata 的工具在 DSH 0.3 上重新注册；dsh-ops 的 OPS (PTC) 预设以及插件在运行时注册的预设也能接管；排着下一条消息时不再跳过轮末整理；「上下文已压缩」行和状态浮标的文案说清楚了。不需要手动迁移：设置和存档保留不动，同一会话切换预设后，之前的卡片和折叠都还在。
+
+#### 从 0.5.4 升级
+
+1. **从插件市场安装的：** 一天内会自动出现更新（市场每晚从 npm 同步）。想马上用，可以卸载 Strata Context 后重新安装。其他安装方式：照常更新包，DSH 提示需要重启就重启。
+2. **用 `github:` 安装的：** 这种方式会装上 `main` 上还没发版的代码。README 的「开发者用」一节写了改用 npm 包的步骤。
+
+#### 有什么变化
+
+**DSH 0.3 上的 Strata 工具（#32，修复 #28）**
+
+- **工具、引导和提醒恢复：** DSH 0.3 上 Strata 的根引擎启动失败（`cannot get property "sessionProjections" without inject`），模型看不到 `compress`、`decompress`、`search_context`、`strata_status` 四个工具，系统提示里没有 Strata 引导，也收不到 `[strata]` 折叠提醒，只剩预设引擎的自动折叠在跑。现在 Strata 的入口会注入原版引擎声明的全部服务，这些在 DSH 0.3 上都恢复了。DSH 0.2 上行为不变。
+
+**dsh-ops OPS (PTC) 等运行时预设（#31，修复 #27）**
+
+- **接管运行时注册的预设：** 插件通过 `agentPresets.register` 在运行时注册的预设，例如 dsh-ops 的 **OPS (PTC)**（`ops-ptc`），现在也由 Strata 接管。凡是带原版压缩引擎的 Agent 预设都按结构识别，以后新增第三方预设不用再改 Strata。Strata 加载前就已注册的预设会原地切换；切换失败时保持原版引擎，并写一条警告日志。
+- **切换预设不丢记录：** 存档按会话保存，不按预设。同一会话切换预设（例如 PTC → OPS (PTC)）后，之前的卡片和折叠照样能看、能还原，新卡片加进同一份索引，折叠编号接着往下排。
+- **chat 预设默认不接管：** DSH 0.3 内置的 **chat** 预设继续用官方压缩，chat 会话完全不经 Strata：没有卡片、折叠、存档和整理提醒。根引擎在 DSH 0.3 上能正常启动后（#28），遇到预设用的是别的压缩引擎的会话一律跳过。想让 Strata 也管 chat，在设置页打开「接管 chat 预设」（或设环境变量 `STRATA_TAKE_OVER_CHAT_PRESET=1`），然后重启 DSH。
+
+**排着下一条消息时的轮末整理（#34，修复 #29）**
+
+- **不再跳过轮末：** 一轮还没结束就排了下一条消息时，DSH 不回到空闲就直接开始下一轮，Strata 以前会整轮跳过这次轮末：过了强制折叠线也不折，不切 L1 卡片，不清理过期上下文。现在 Strata 会在下一轮第一步补做，排在 DSH 官方摘要之前，每次轮末只做一次。
+- **浮标每一步都更新：** 浮标上的上下文占用每一步都刷新，不再停在上次轮末的数值。
+- **账本更准：** 清理过期上下文和 DSH 官方摘要现在会记上它们造成的重新计费（以前记 0，「已省」偏高）；token 估算改用 DSH 的计量（`estimateMessage`），不再按字符数 ÷ 4 粗估。
+
+**「上下文已压缩」行和浮标文案（#33，修复 #30）**
+
+- **条数和 token 对得上：** 这一行的「N 条历史记录」和 token 数现在统计同一段（这批折叠里最大的一段连续记录）。整批超出这一行能标的范围时，展开的正文会说明，并给出整批的合计。
+- **正文说清做了什么：** 正文开头写明整理类型（**自动折叠**、**模型折叠**、**工具输出压成卡片**、**清理过期信息**），接着写轮次范围和最多三个主题，不再列一串折叠编号。
+- **浮标文案：** 「已省」标明是估算、只算本次 DSH 启动以来，「整理 N 次」按落地次数算（`估算已省约 120K（本次启动后整理 3 次）`）。悬停里的「下次」改成实际规则：可折叠内容每再多约 50K 提醒模型一次，不是占用到 50%。`/strata detail` 解释了累计回收、估算净节省和预计最终净节省的区别。
+- **README：** 预设一节补上第三方和运行时预设（#31）；浮标一节说明估算口径（#33）。设置页截图已重拍，加上了 chat 开关；浮标截图里的空闲行和「下次」行没有变，仍然准确，不重拍。
+
+#### 包含的 PR
+
+#31 接管 dsh-ops OPS (PTC) 和运行时注册的预设 · #32 在 DSH 0.3 上注册 Strata 工具（注入 `sessionProjections`） · #33 可读的压缩行和如实的浮标文案 · #34 排着下一轮时补做轮末整理
 
 ### v0.5.4 — 2026-12-16
 
