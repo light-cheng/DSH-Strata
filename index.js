@@ -443,6 +443,8 @@ export default class StrataEngine extends BasicCompactionEngine {
   }
 
   async finishTurn(agent) {
+    // Every turn-end path (agent/status, a later catch-up) lands here: never for another preset's agent.
+    if (this.leavesAlone(agent)) return;
     const state = this.stateFor(agent);
     const signal = AbortSignal.timeout(30000);
     const sessionId = agent.session?.id;
@@ -608,6 +610,8 @@ export default class StrataEngine extends BasicCompactionEngine {
   async publishUsage(agent) {
     const layer = this.strataLayer;
     if (!layer || !agent?.session?.id) return;
+    // The dock shows nothing from Strata for a session another preset's engine manages.
+    if (this.leavesAlone(agent)) return;
     const snap = layer.snapshot(agent);
     recordUsage(agent.session.id, {
       totalTokens: snap.totalTokens,

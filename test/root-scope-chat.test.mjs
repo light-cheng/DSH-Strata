@@ -138,3 +138,20 @@ test("root engine's pressure compaction and summary for a stock-compaction agent
   assert.equal(engine.sessionState.has("session-chat-pressure"), false, "no Strata session state");
   assert.equal(existsSync(archiveOf("session-chat-pressure")), false, "no official-summary archive");
 });
+
+test("turn-end work and dock usage called directly (any later catch-up path) skip a stock-compaction agent", async () => {
+  const { ctx, engine, session } = setup("session-chat-direct");
+  const agent = agentIn(session, stockCompaction);
+  status(ctx, agent, "running");
+  addUser(session, "Summarise these pages.");
+  for (let i = 0; i < 8; i += 1) addToolRound(session, { name: "web_fetch", command: `https://example.test/${i}`, output: filler(`page-${i}`, 12000) });
+  addAssistantText(session, "Done.");
+  session.append("turn/end", { reason: { kind: "completed" } });
+  // No idle status: a catch-up path (e.g. a queued next turn) calls these directly.
+  await engine.finishTurn(agent);
+  await engine.publishUsage(agent);
+  assert.deepEqual(strataEvents(session), [], "no compaction events");
+  assert.equal(existsSync(archiveOf("session-chat-direct")), false, "no archive directory");
+  const { hasActivitySession } = await import("../lib/activity.js");
+  assert.equal(hasActivitySession("session-chat-direct"), false, "nothing for the dock (no busy mark, no usage)");
+});
