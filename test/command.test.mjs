@@ -145,8 +145,12 @@ test("ledger is fed by recordChange and shown in detail", () => {
   const en = runCommand(layer, agent, "detail", { language: "en" }).text;
   assert.match(en, /Changes landed \(this process\)\s+1  \(L1 1\)/);
   assert.match(en, /Re-billed once \(cumulative\)\s+~40\.0K/);
-  assert.match(en, /Reclaimed \(cumulative\)\s+~6\.0K/);
-  assert.match(en, /Estimated net saving\s+~−/);
+  assert.match(en, /Reclaimed \(cumulative\)\s+~6\.0K \(context room freed, not cost\)/);
+  assert.match(en, /Estimated net saving\s+~−[^\n]*\(estimate so far: hit tokens no longer sent minus the one-time re-billing, at the miss price; hit\/miss price 0\.1\/1\)/);
+  const zh = runCommand(layer, agent, "detail", { language: "zh" }).text;
+  assert.match(zh, /累计回收\s+约 6\.0K（腾出的上下文空间，不是钱）/);
+  assert.match(zh, /估算净节省\s+约 −[^\n]*（估算，到目前为止：之后请求少发的命中 token 减去一次性重新计费，按未命中价折算；命中\/未命中价比 0\.1\/1）/);
+  assert.match(zh, /预计最终净节省\s+约 [^\n]*（估算：假设会话按落地时成本检查预计的请求数走完）/);
 });
 
 test("strata_status (model) output is unchanged English", () => {

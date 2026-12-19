@@ -66,23 +66,23 @@ test("plain line: waiting, idle, early (net below zero), saved; numbers are the 
   assert.deepEqual(idle.hover, [
     "最近：还没有整理过。",
     "现在：上下文用了约 3.9%（39.0K / 1.0M）",
-    "下次：涨到约 50% 时先提醒模型折叠；提醒 2 次没回应，或涨到 60%，就在轮末自动整理",
+    "下次：可折叠内容每再多约 50.0K，提醒模型折叠一次；占用过了 50% 且有 2 次提醒没回应，或涨到 60%，就在轮末自动整理",
   ]);
   assert.deepEqual([idle.last, idle.details, idle.rejection, idle.error], [idle.hover[0], idle.hover.slice(1), null, null], "hover split for the card");
   // A fold lands at request 3: 52.5K re-billed, 38.5K reclaimed (the Mac run's numbers).
   recordActivity(id, { layer: "L2", id: "f3,f2,f1", reclaimed: 38_500, tier: 1, auto: true });
   recordLedger(id, { layer: "L2", id: "f3,f2,f1", tokensFromStart: 52_500, reclaimed: 38_500, remainingRequests: 4 }, 3);
   const early = plainStatus(id, zh, { settings });
-  assert.deepEqual([early.kind, early.short, early.line], ["early", "已整理 1 次", "已整理 1 次，约 4 次请求后开始省"]);
+  assert.deepEqual([early.kind, early.short, early.line], ["early", "已整理 1 次", "本次启动后整理 1 次，估计再过约 4 次请求开始省"]);
   assert.match(early.hover[0], /^最近：\d\d:\d\d 自动把较早的内容折成了摘要，腾出约 38\.5K$/);
-  assert.equal(early.hover[3], "累计腾出约 38.5K；「已省」按缓存价格折算，扣掉了重新计费（细节见 /strata detail）");
-  assert.deepEqual([plainStatus(id, en, { settings }).short, plainStatus(id, en, { settings }).line], ["Tidied 1×", "Tidied 1×, saving starts in ~4 requests"]);
+  assert.equal(early.hover[3], "「已省」是估算：按缓存命中/未命中的价差折成未命中价的 token，已扣掉重新计费，只算本次 DSH 启动以来。腾出的上下文空间另算，共约 38.5K。「整理 N 次」按落地次数算，一次轮末折叠不论几段都算 1 次。");
+  assert.deepEqual([plainStatus(id, en, { settings }).short, plainStatus(id, en, { settings }).line], ["Tidied 1×", "Tidied 1× since DSH started; saving starts in ~4 requests (estimate)"]);
   // 40 requests later the saving is well past the re-billing.
   recordUsage(id, { totalTokens: 120_000, window: 1_000_000, requests: 43, route: { maxTokens: 16_000 } });
   const saved = plainStatus(id, zh, { settings });
   // net = 38.5K × 40 × 0.1 − 14K × 0.9 = 154K − 12.6K
-  assert.deepEqual([saved.kind, saved.short, saved.line], ["saved", "已省 141.4K", "本会话已省约 141.4K（1 次整理）"]);
-  assert.deepEqual([plainStatus(id, en, { settings }).short, plainStatus(id, en, { settings }).line], ["Saved 141.4K", "~141.4K saved this session (tidied 1×)"]);
+  assert.deepEqual([saved.kind, saved.short, saved.line], ["saved", "约省 141.4K", "估算已省约 141.4K（本次启动后整理 1 次）"]);
+  assert.deepEqual([plainStatus(id, en, { settings }).short, plainStatus(id, en, { settings }).line], ["~141.4K saved", "~141.4K saved, estimated (tidied 1× since DSH started)"]);
   assert.equal(plainPct(0.184), "18.4%", "same one-decimal rounding as /strata detail");
   // After a restart the ledger is empty but the conversation still holds folds.
   recordUsage("plain-restart", { totalTokens: 38_300, window: 1_000_000, requests: 1, tiers: [1, 1, 0], cards: 0 });
@@ -106,8 +106,8 @@ test("plain numbers: at most one decimal, M from a million; short texts stay wit
   recordUsage(id, { totalTokens: 230_000, window: 1_000_000, requests: 40 });
   const big = plainStatus(id, zh, { settings });
   assert.equal(big.kind, "saved");
-  assert.match(big.short, /^已省 \d+\.\dM$/);
-  assert.match(big.line, /^本会话已省约 \d+\.\dM（1 次整理）$/);
+  assert.match(big.short, /^约省 \d+\.\dM$/);
+  assert.match(big.line, /^估算已省约 \d+\.\dM（本次启动后整理 1 次）$/);
   assert.doesNotMatch(big.line, /\d{4}\.\dK/, "no 1393.0K");
   const cjk = (text) => [...text].filter((ch) => /[\u3000-\u9fff\uff00-\uffef]/.test(ch)).length;
   for (const text of [big.short, "已整理 1 次", "上下文 23.4%", "待命"]) assert.ok(cjk(text) <= 12, text);
@@ -150,6 +150,8 @@ test("plain hover: rejection after the last landing, failure first; next line fo
   assert.match(plainStatus(id, en, { settings: cost }).hover[2], /^Next: past the 50% line/);
   assert.equal(next(cost, 550_000, { unanswered: 0 }).length > 0, true);
   assert.equal(next(readSettings({}, { nudge: false })), "下次：涨到约 50% 时，会在这一轮结束时整理");
+  // The reminder follows foldable growth (nudgeGrowthTokens), not the auto-fold line.
+  assert.equal(next(readSettings({ STRATA_NUDGE_GROWTH_TOKENS: "80000" }, {})), "下次：可折叠内容每再多约 80.0K，提醒模型折叠一次；占用过了 50% 且有 2 次提醒没回应，或涨到 60%，就在轮末自动整理");
   assert.equal(next(readSettings({}, { autoFold: false })), "下次：自动整理已关，只靠模型自己折叠和 DSH 官方摘要");
   assert.equal(next(readSettings({}, { mode: "quality" })), "下次：已过 25%，再有 2 次提醒没回应，或涨到 35%，就在轮末整理；一轮中途超过 35% 也会先整理");
   assert.equal(next(readSettings({}, { mode: "quality", nudge: false })), "下次：已过整理线 25%，这一轮结束时会按需整理；一轮中途超过 35% 也会先整理");
