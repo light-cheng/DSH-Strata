@@ -2,6 +2,7 @@
 // dsh-ops' OPS (PTC) (`preset-ops-ptc` / `ops-ptc`), any agent-preset row that
 // carries the stock engine, and presets registered at runtime through the
 // `agentPresets` registry rather than a loader row.
+import "./helpers/isolated-home.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

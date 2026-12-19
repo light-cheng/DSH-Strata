@@ -9,6 +9,7 @@
 // Strata engine is left alone by the root engine and the tools row; agents
 // whose compaction is Strata (any preset Strata took over), or whose
 // compaction cannot be resolved, are handled as before.
+import "./helpers/isolated-home.mjs";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

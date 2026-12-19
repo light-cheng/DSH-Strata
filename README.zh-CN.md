@@ -205,6 +205,8 @@ npm test
 npm run check
 ```
 
+`npm test` 让每个测试文件都在临时的 `HOME` 和 `DSH_HOME` 里跑（`scripts/test.mjs`），跑完如果真实的 `~/.dsh/strata` 下有文件被改过，就判失败。加载 Strata 代码的测试文件都先导入 `test/helpers/isolated-home.mjs`，单独跑某个文件时也不会碰真实目录。
+
 54 个单元测试覆盖 L1 切卡、折叠的校验与落地、T1–T3 分级、逐级 `decompress`、检索、代价估算、各预设分别接管、回退到原版引擎，以及浮标的活动记录和状态接口。`node eval/run.mjs` 打印真实模型评测计划，加 `--run` 会在 `eval/.work/` 下的独立 `DSH_HOME` 里执行。DeepSeek V4.1 Flash 的结果记录在 [`docs/design.md`](docs/design.md) §11.10。
 
 ## 隐私与数据

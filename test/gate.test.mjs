@@ -1,4 +1,5 @@
 // Rejections are not failures (A), the minimum-gain gate (B), the version line.
+import "./helpers/isolated-home.mjs";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

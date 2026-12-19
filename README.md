@@ -205,6 +205,8 @@ npm test
 npm run check
 ```
 
+`npm test` runs every test file with a temporary `HOME` and `DSH_HOME` (`scripts/test.mjs`) and fails if anything under the real `~/.dsh/strata` changed during the run; a test file that loads Strata code imports `test/helpers/isolated-home.mjs` first, so it stays isolated when run on its own.
+
 54 unit tests cover L1 cuts, fold validation and landing, T1–T3 tiers, tier-by-tier `decompress`, search, the cost estimate, per-preset takeover, the stock fallback, and the dock's activity record and status route. `node eval/run.mjs` prints the real-model evaluation plan; `--run` executes it in isolated `DSH_HOME`s under `eval/.work/`. Results with DeepSeek V4.1 Flash are recorded in [`docs/design.md`](docs/design.md) §11.10.
 
 ## Privacy and data

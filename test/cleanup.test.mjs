@@ -1,6 +1,7 @@
 // Smaller fixes from the quality review: percentage variables, restores kept
 // out of git, one set of archive file names, the tool-call index grown once,
 // and a status poll that changes nothing.
+import "./helpers/isolated-home.mjs";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -1,6 +1,7 @@
 // Superseded runtime-context snapshots (docs/interop-dsh-mem0.md §1): the
 // newest stays live and untouched; older ones are never archived, carded or
 // folded, and are dropped when the prefix already breaks or when it pays.
+import "./helpers/isolated-home.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

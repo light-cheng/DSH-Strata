@@ -2,6 +2,7 @@
 // keeps its Strata record. Each preset mounts its own engine; the archive
 // directory is keyed by session id only, so the second engine reads the cards,
 // folds and cut/raw files the first one wrote and keeps numbering after them.
+import "./helpers/isolated-home.mjs";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

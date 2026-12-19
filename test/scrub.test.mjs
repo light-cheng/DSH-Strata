@@ -1,6 +1,7 @@
 // One-time scrub of archives written by 0.3.0 next to dsh-mem0: runtime-context
 // snapshots and Mem0 recall blocks inside existing archive files become the
 // dropped stub; everything else stays byte-identical. Throwaway archives only.
+import "./helpers/isolated-home.mjs";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";

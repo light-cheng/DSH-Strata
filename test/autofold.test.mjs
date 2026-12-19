@@ -1,5 +1,6 @@
 // Model-free folds (automatic extractive digests): triggers, the cost check,
 // the header, restorability, and runtime-context snapshot handling.
+import "./helpers/isolated-home.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

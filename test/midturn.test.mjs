@@ -1,4 +1,5 @@
 // Round-sized digests (overshoot) and mid-turn digests (quality preset).
+import "./helpers/isolated-home.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
