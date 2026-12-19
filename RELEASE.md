@@ -27,6 +27,7 @@ A patch release that fixes four issues reported on DSH 0.3: Strata's tools regis
 
 - **Runtime-registered presets are taken over:** Strata now also takes over presets that a plugin registers at runtime through `agentPresets.register`, such as dsh-ops' **OPS (PTC)** (`ops-ptc`). Any agent preset carrying the stock compaction engine is recognised by its shape, so future third-party presets need no Strata update. A preset registered before Strata loads is switched over in place; if that fails it stays on the stock engine and a warning is logged.
 - **Switching presets keeps the record:** the archive belongs to the session, not the preset. After switching a session (for example PTC → OPS (PTC)), earlier cards and folds stay readable and restorable, new cards join the same index, and fold numbering continues.
+- **The chat preset stays stock by default:** DSH 0.3's built-in **chat** preset keeps DSH's stock compaction, as in 0.5.4. To have Strata manage it too, turn on **Take over the chat preset** on the settings page (or set `STRATA_TAKE_OVER_CHAT_PRESET=1`) and restart DSH.
 
 **Turn-end work when a message is queued (#34, fixes #29)**
 
@@ -39,7 +40,7 @@ A patch release that fixes four issues reported on DSH 0.3: Strata's tools regis
 - **Count and tokens agree:** the row's item count and token figure now describe the same span (the largest back-to-back block of the batch). When the batch is larger than what the row can mark, the expanded body says so and gives the batch totals.
 - **Bodies say what happened:** each body starts with the kind of tidy-up (**Automatic fold**, **Model fold**, **Tool output to card**, **Stale info cleared**), then the turn range and up to three topics, instead of a list of fold ids.
 - **Dock wording:** "saved" is labelled an estimate counted since DSH started, and "tidied N×" counts landings (`~120K saved, estimated (tidied 3× since DSH started)`). The hover's next line now matches what Strata does: it reminds the model when foldable content grows by about 50K, not at 50% usage. `/strata detail` explains reclaimed room, estimated net saving and projected net saving.
-- **README:** the preset list mentions third-party and runtime presets (#31); the dock description explains the estimate (#33). The README screenshots still match (the idle line and the next-tidy line they show did not change), so they are not retaken.
+- **README:** the preset list mentions third-party and runtime presets (#31); the dock description explains the estimate (#33). The settings-page screenshots are retaken to show the new chat switch; the dock screenshots still match (the idle line and the next-tidy line they show did not change), so they are not retaken.
 
 #### Included PRs
 
@@ -308,6 +309,7 @@ Verification: 32 unit tests pass; real-model runs with DeepSeek V4.1 Flash recov
 
 - **接管运行时注册的预设：** 插件通过 `agentPresets.register` 在运行时注册的预设，例如 dsh-ops 的 **OPS (PTC)**（`ops-ptc`），现在也由 Strata 接管。凡是带原版压缩引擎的 Agent 预设都按结构识别，以后新增第三方预设不用再改 Strata。Strata 加载前就已注册的预设会原地切换；切换失败时保持原版引擎，并写一条警告日志。
 - **切换预设不丢记录：** 存档按会话保存，不按预设。同一会话切换预设（例如 PTC → OPS (PTC)）后，之前的卡片和折叠照样能看、能还原，新卡片加进同一份索引，折叠编号接着往下排。
+- **chat 预设默认不接管：** DSH 0.3 内置的 **chat** 预设和 0.5.4 一样继续用官方压缩。想让 Strata 也管 chat，在设置页打开「接管 chat 预设」（或设环境变量 `STRATA_TAKE_OVER_CHAT_PRESET=1`），然后重启 DSH。
 
 **排着下一条消息时的轮末整理（#34，修复 #29）**
 
@@ -320,7 +322,7 @@ Verification: 32 unit tests pass; real-model runs with DeepSeek V4.1 Flash recov
 - **条数和 token 对得上：** 这一行的「N 条历史记录」和 token 数现在统计同一段（这批折叠里最大的一段连续记录）。整批超出这一行能标的范围时，展开的正文会说明，并给出整批的合计。
 - **正文说清做了什么：** 正文开头写明整理类型（**自动折叠**、**模型折叠**、**工具输出压成卡片**、**清理过期信息**），接着写轮次范围和最多三个主题，不再列一串折叠编号。
 - **浮标文案：** 「已省」标明是估算、只算本次 DSH 启动以来，「整理 N 次」按落地次数算（`估算已省约 120K（本次启动后整理 3 次）`）。悬停里的「下次」改成实际规则：可折叠内容每再多约 50K 提醒模型一次，不是占用到 50%。`/strata detail` 解释了累计回收、估算净节省和预计最终净节省的区别。
-- **README：** 预设一节补上第三方和运行时预设（#31）；浮标一节说明估算口径（#33）。README 截图里的空闲行和「下次」行没有变，截图仍然准确，不重拍。
+- **README：** 预设一节补上第三方和运行时预设（#31）；浮标一节说明估算口径（#33）。设置页截图已重拍，加上了 chat 开关；浮标截图里的空闲行和「下次」行没有变，仍然准确，不重拍。
 
 #### 包含的 PR
 
