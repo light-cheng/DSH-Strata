@@ -8,7 +8,7 @@ English is the default; the Chinese version follows below.
 
 Publishing a GitHub release publishes the package to npm automatically (`.github/workflows/release.yml`, trusted publishing with provenance). The release tag must be `v` + the `package.json` version; a prerelease goes to the `next` dist-tag. If the first prerelease publish fails with a dist-tag error, publish normal releases only.
 
-### v0.5.5 — 2026-12-18
+### v0.5.5 — 2026-12-19
 
 A patch release that fixes four issues reported on DSH 0.3: Strata's tools register again on DSH 0.3, dsh-ops' OPS (PTC) preset and other presets registered at runtime are taken over, turn-end work is no longer skipped when the next message is queued, and the "Context compacted" row and the dock say what they mean. Nothing to migrate: settings and archives stay as they are, and a session switched between presets keeps its earlier cards and folds.
 
@@ -290,7 +290,7 @@ Verification: 32 unit tests pass; real-model runs with DeepSeek V4.1 Flash recov
 
 在 GitHub 上发布 release，就会自动发布到 npm。具体做法是 `.github/workflows/release.yml` 通过 trusted publishing 发布，并附带 provenance。release 的 tag 必须写成 `v` 加上 `package.json` 里的版本号；如果标成 prerelease，就发到 `next` 这个 dist-tag。如果第一次发 prerelease 失败，而且报错和 dist-tag 有关，以后就只发正式版。
 
-### v0.5.5 — 2026-12-18
+### v0.5.5 — 2026-12-19
 
 小版本更新，修复 DSH 0.3 上报告的四个问题：Strata 的工具在 DSH 0.3 上重新注册；dsh-ops 的 OPS (PTC) 预设以及插件在运行时注册的预设也能接管；排着下一条消息时不再跳过轮末整理；「上下文已压缩」行和状态浮标的文案说清楚了。不需要手动迁移：设置和存档保留不动，同一会话切换预设后，之前的卡片和折叠都还在。
 
