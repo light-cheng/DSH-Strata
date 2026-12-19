@@ -5,7 +5,7 @@
 // the stock engine (gate.js), but before this fix the root engine still cut
 // cards, captured raw output and wrote cards.json for chat sessions.
 //
-// An agent whose own `compaction` (resolved from the agent's context) is not a
+// An agent whose preset's `compaction` (agentPresets.serviceFor) is not a
 // Strata engine is left alone by the root engine and the tools row; agents
 // whose compaction is Strata (any preset Strata took over), or whose
 // compaction cannot be resolved, are handled as before.
@@ -29,15 +29,20 @@ after(() => rmSync(root, { recursive: true, force: true }));
 /** The stock engine a preset kept (chat with takeOverChatPreset off): no strataLayer. */
 const stockCompaction = { name: "BasicCompactionEngine" };
 
-/** An agent whose preset context resolves `compaction` to `own`. */
+/** An agent composed under a preset whose isolated `compaction` is `own`. */
 function agentIn(session, own) {
   const agent = fakeAgent(session);
-  agent.ctx = { get: (name) => (name === "compaction" ? own : undefined) };
+  agent.presetCompaction = own;
   return agent;
 }
 
+/** DSH 0.3's preset registry: serviceFor(agent, name) reads the agent's preset group. */
+const agentPresets = {
+  serviceFor: (agent, name) => (name === "compaction" ? agent.presetCompaction : undefined),
+};
+
 function setup(id) {
-  const ctx = fakeContext();
+  const ctx = fakeContext({ services: { agentPresets } });
   const engine = new Engine(ctx, {});
   const session = new FakeSession({ id, cwd: join(root, "work") });
   session.listeners.push((s, event) => {
@@ -88,13 +93,15 @@ test("root engine still handles an agent whose own compaction is a Strata engine
 
 test("root engine still handles an agent whose compaction cannot be resolved (CLI / older hosts)", async () => {
   const { ctx, engine, session } = setup("session-unknown");
+  delete ctx.agentPresets;
+  ctx.get = () => undefined;
   const agent = fakeAgent(session);
   await chatTurn(ctx, engine, session, agent);
   assert.ok(engine.strataLayer.layout(session).rows.some((row) => row.stratum === "card"), `a card landed; logs: ${ctx.logs.join(" | ")}`);
 });
 
 test("tools row: no fold nudge for an agent on stock compaction; nudges as before otherwise", async () => {
-  const ctx = fakeContext({ services: { tools: { register: () => () => {} }, commands: { register: () => () => {} }, systemPrompt: { section: () => () => {} } } });
+  const ctx = fakeContext({ services: { agentPresets, tools: { register: () => () => {} }, commands: { register: () => () => {} }, systemPrompt: { section: () => () => {} } } });
   const layer = {
     settings: { nudge: true },
     propose() {},
@@ -110,4 +117,24 @@ test("tools row: no fold nudge for an agent on stock compaction; nudges as befor
   assert.equal(stock.messages.length, 0, "no nudge on a stock-compaction agent");
   const ours = await run(agentIn(session, { strataLayer: layer }));
   assert.equal(ours.messages.length, 1, "nudge for a Strata agent");
+});
+
+test("root engine's pressure compaction and summary for a stock-compaction agent are the stock ones (no Strata state, no archive)", async () => {
+  const { engine, session } = setup("session-chat-pressure");
+  const agent = agentIn(session, stockCompaction);
+  const base = Object.getPrototypeOf(Engine.prototype);
+  const calls = [];
+  const saved = { compactIfNeeded: base.compactIfNeeded, summarize: base.summarize };
+  base.compactIfNeeded = async (...args) => (calls.push("compactIfNeeded"), null);
+  base.summarize = async (...args) => (calls.push("summarize"), { summary: [{ type: "text", text: "stock" }] });
+  try {
+    assert.equal(await engine.compactIfNeeded(agent, "pressure", new AbortController().signal), null);
+    const result = await engine.summarize({ messages: [{ role: "user", content: [{ type: "text", text: "x" }] }] }, agent);
+    assert.deepEqual(result.summary.map((block) => block.text), ["stock"], "no Strata tag on the summary");
+  } finally {
+    Object.assign(base, saved);
+  }
+  assert.deepEqual(calls, ["compactIfNeeded", "summarize"]);
+  assert.equal(engine.sessionState.has("session-chat-pressure"), false, "no Strata session state");
+  assert.equal(existsSync(archiveOf("session-chat-pressure")), false, "no official-summary archive");
 });
