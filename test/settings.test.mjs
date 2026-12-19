@@ -26,13 +26,14 @@ test("Config: defaults, the three modes, unknown mode refused, zh / en descripti
   assert.equal(defaults.nudge, true, "nudges on by default");
   assert.equal(defaults.archiveKeepDays, 0, "automatic cleanup off by default");
   assert.equal(defaults.dockDetails, false, "status-bar details off by default");
+  assert.equal(defaults.takeOverChatPreset, false, "the chat preset stays stock by default");
   for (const mode of ["cost", "quality", "custom"]) assert.equal(value({ mode }).mode, mode);
   assert.throws(() => Config({ mode: "turbo" }));
   for (const key of Object.keys(PAGE_DEFAULTS)) {
     const description = Config.dict[key].meta.description;
     assert.ok(description.zh && description.en, `${key} has zh and en`);
-    assert.match(description.zh, /立即生效|对新会话生效/, `${key} says when it applies (zh)`);
-    assert.match(description.en, /Applies immediately|Applies to new sessions/, `${key} says when it applies (en)`);
+    assert.match(description.zh, /立即生效|对新会话生效|重启 DSH 后生效/, `${key} says when it applies (zh)`);
+    assert.match(description.en, /Applies immediately|Applies to new sessions|Restart DSH to apply/, `${key} says when it applies (en)`);
   }
 });
 

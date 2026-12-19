@@ -18,6 +18,7 @@ import { estimateFold, isRejection, kTokens, landingGate, StrataRejection } from
 import { archiveRootFor, recordCard, slashPath } from "./lib/archive.js";
 import { readSettings } from "./lib/settings.js";
 import { scheduleScrub } from "./lib/scrub.js";
+import { foreignAgent } from "./lib/agent-scope.js";
 
 const MARK = "Strata card.";
 const SUMMARY_OPEN_TAG = "<compacted-summary>";
@@ -340,6 +341,13 @@ export default class StrataEngine extends BasicCompactionEngine {
   /** Sessions with a dock-usage publish already scheduled (scheduleUsage). */
   usageScheduled = new WeakSet();
   pendingCuts = null;
+  /**
+   * Sessions whose agent runs under a preset that kept another compaction
+   * engine (the chat preset with takeOverChatPreset off). The root-scope
+   * engine receives every agent's events; it leaves these alone. Filled from
+   * agent/status, which DSH emits before a turn's first tool result.
+   */
+  foreignSessions = new Set();
   /** Marker other plugin rows use to recognize this engine behind ctx.compaction. */
   strataLayer = null;
 
@@ -362,6 +370,7 @@ export default class StrataEngine extends BasicCompactionEngine {
           return;
         }
         if (event?.type !== "tool/result") return;
+        if (this.foreignSession(session)) return;
         this.captureOne(session, event);
       });
       // A turn end normally lands here. With a next-turn message queued, DSH
@@ -369,6 +378,7 @@ export default class StrataEngine extends BasicCompactionEngine {
       // `turn()`: `if (!this.inbox.hasPending) return false`); that turn end
       // is caught up at the next pre-step instead (catchUpTurnEnd).
       ctx.on("agent/status", ({ agent, status }) => {
+        if (this.leavesAlone(agent)) return;
         if (status !== "idle") return;
         const state = this.stateFor(agent);
         if (state.warming) return;
@@ -395,6 +405,29 @@ export default class StrataEngine extends BasicCompactionEngine {
       const message = error instanceof Error ? error.message : String(error);
       ctx.logger?.warn?.(`strata: 本会话未接管自动小切。${message}`);
     }
+  }
+
+  /**
+   * Whether this engine leaves the agent alone: its preset runs another
+   * compaction engine (lib/agent-scope.js). Records the answer per session for
+   * session/event and the prune guard, which see only the session.
+   */
+  leavesAlone(agent) {
+    const foreign = foreignAgent(this.ctx, agent);
+    const id = agent?.session?.id;
+    if (typeof id === "string" && id) {
+      if (!foreign) this.foreignSessions.delete(id);
+      else {
+        this.foreignSessions.add(id);
+        while (this.foreignSessions.size > MAX_TRACKED_SESSIONS) this.foreignSessions.delete(this.foreignSessions.values().next().value);
+      }
+    }
+    return foreign;
+  }
+
+  foreignSession(session) {
+    const id = session?.id;
+    return typeof id === "string" && this.foreignSessions.has(id);
   }
 
   controlState() {
@@ -522,6 +555,8 @@ export default class StrataEngine extends BasicCompactionEngine {
    *   `turnEndSeq`: the turn end this handles, so it is not handled twice.
    */
   async finishTurn(agent, { turnEndSeq, inline = false, signal: outer } = {}) {
+    // Every turn-end path (agent/status, a later catch-up) lands here: never for another preset's agent.
+    if (this.leavesAlone(agent)) return;
     const state = this.stateFor(agent);
     const signal = AbortSignal.timeout(30000);
     const sessionId = agent.session?.id;
@@ -690,6 +725,8 @@ export default class StrataEngine extends BasicCompactionEngine {
   async publishUsage(agent) {
     const layer = this.strataLayer;
     if (!layer || !agent?.session?.id) return;
+    // The dock shows nothing from Strata for a session another preset's engine manages.
+    if (this.leavesAlone(agent)) return;
     const snap = layer.snapshot(agent);
     recordUsage(agent.session.id, {
       totalTokens: snap.totalTokens,
@@ -819,6 +856,8 @@ export default class StrataEngine extends BasicCompactionEngine {
   }
 
   async compactIfNeeded(agent, trigger, signal) {
+    // Another preset's engine owns this agent: behave as the stock root row would.
+    if (this.leavesAlone(agent)) return super.compactIfNeeded(agent, trigger, signal);
     const state = this.stateFor(agent);
     state.liveAgent = agent;
     state.localOnly = false;
@@ -1030,6 +1069,7 @@ export default class StrataEngine extends BasicCompactionEngine {
     const original = pruner.pruneSession.bind(pruner);
     function guarded(session) {
       const engine = pruner.__strataEngine;
+      if (engine.foreignSession?.(session)) return original(session);
       engine.captureSession(session);
       return runPruneAfterCapture(engine.surfaceToolIds(session), engine.rawVerifiedSet(session), () => original(session), {
         repair: (id) => engine.repairRaw(session, id),
@@ -1105,6 +1145,7 @@ export default class StrataEngine extends BasicCompactionEngine {
   }
 
   async summarize(input, agent, signal) {
+    if (this.leavesAlone(agent)) return super.summarize(input, agent, signal);
     const decision = takeLocalCut(input?.strataCut);
     const state = this.stateFor(agent);
     state.approvedCard = null;

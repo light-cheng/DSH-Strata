@@ -19,7 +19,21 @@ try {
 
 const STOCK = "@deepseek-ai/dsh-compaction-basic";
 const OURS = "@lightcheng/dsh-strata";
-const PRESET_IDS = new Set(["standard", "ptc", "minimal", "cordis", "preset-standard", "preset-ptc", "preset-minimal", "preset-cordis"]);
+const AGENT_PRESET = "@deepseek-ai/dsh-agent-preset";
+// Known preset ids: the four web presets and dsh-ops' OPS (PTC). Any other
+// agent-preset row that carries the stock engine is recognized by its shape.
+const PRESET_IDS = new Set([
+  "standard", "ptc", "minimal", "cordis", "ops-ptc",
+  "preset-standard", "preset-ptc", "preset-minimal", "preset-cordis", "preset-ops-ptc",
+]);
+// DSH 0.3's built-in chat preset: loader row `preset-chat`, preset id `chat`
+// (dsh-web-app/presets/chat.patch.yml, also in dsh-sdk-preset). It carries the
+// stock engine like the others, but stays on stock compaction unless the
+// settings page's takeOverChatPreset is on (read when presets load, so a
+// change applies after a DSH restart).
+const CHAT_IDS = new Set(["chat", "preset-chat"]);
+const WRAPPED = Symbol.for("strata.presetRegistryWrap");
+const CORDIS_ORIGINAL = Symbol.for("cordis.original");
 export const GATE_SERVICE = "strataPresetGate";
 export const PRESET_ENGINE_CONFIG = {
   auto: true,
@@ -48,10 +62,39 @@ export function packageLoadable(load = (name) => require(name)) {
   }
 }
 
-function isPreset(node) {
+/** Whether a plugin tree names the stock engine anywhere (plugins, group rows, nested configs). */
+function carriesStock(node) {
+  if (Array.isArray(node)) return node.some(carriesStock);
   if (!node || typeof node !== "object") return false;
+  if (node.name === STOCK) return true;
+  return carriesStock(node.plugins) || (typeof node.config === "object" && carriesStock(node.config));
+}
+
+function isChat(node) {
+  if (!node || typeof node !== "object" || Array.isArray(node)) return false;
+  if (CHAT_IDS.has(node.id)) return true;
+  const config = node.config && typeof node.config === "object" && !Array.isArray(node.config) ? node.config : null;
+  return Boolean(config) && CHAT_IDS.has(config.id);
+}
+
+/** The chat preset while takeOverChatPreset is off: no rewrite, no in-place takeover, no report. */
+function leftStock(node) {
+  if (!isChat(node)) return false;
+  try {
+    return readSettings().takeOverChatPreset !== true;
+  } catch {
+    return true;
+  }
+}
+
+function isPreset(node) {
+  if (!node || typeof node !== "object" || Array.isArray(node)) return false;
+  if (leftStock(node)) return false;
   if (PRESET_IDS.has(node.id)) return true;
-  return Boolean(node.config && typeof node.config === "object" && !Array.isArray(node.config) && PRESET_IDS.has(node.config.id));
+  const config = node.config && typeof node.config === "object" && !Array.isArray(node.config) ? node.config : null;
+  if (config && PRESET_IDS.has(config.id)) return true;
+  // Any other agent-preset row (third-party presets) that carries the stock engine.
+  return node.name === AGENT_PRESET && Boolean(config) && carriesStock(config.plugins);
 }
 
 function withEngineConfig(entry) {
@@ -86,6 +129,115 @@ function rewriteNode(node, loadable) {
 export function rewritePresetConfig(config, loadable = packageLoadable()) {
   if (!isPreset(config)) return config;
   return rewriteNode(config, loadable);
+}
+
+/**
+ * Wrap `agentPresets.register` so presets registered at runtime (dsh-ops'
+ * OPS (PTC) calls the registry directly; no loader row, so `internal/config`
+ * never sees it) get the same rewrite. The wrapper is an own property on the
+ * raw service, so a call through cordis's proxy still runs the original with
+ * the caller's `this` (the registry owns the preset under the caller's context).
+ * @param {object} service - `agentPresets`, possibly a cordis traceable proxy
+ * @param {(definition: object) => object} rewrite
+ * @returns {(() => void) | null} restore, or null when nothing was wrapped
+ */
+export function wrapPresetRegistry(service, rewrite) {
+  const raw = rawService(service);
+  if (!raw) return null;
+  const original = raw.register;
+  if (typeof original !== "function" || original[WRAPPED]) return null;
+  const hadOwn = Object.hasOwn(raw, "register");
+  const wrapper = function register(definition, ...rest) {
+    let next = definition;
+    try {
+      next = rewrite(definition);
+    } catch {}
+    return original.call(this, next, ...rest);
+  };
+  wrapper[WRAPPED] = true;
+  try {
+    raw.register = wrapper;
+  } catch {
+    return null;
+  }
+  if (raw.register !== wrapper) return null;
+  return () => {
+    if (raw.register !== wrapper) return;
+    if (hadOwn) raw.register = original;
+    else delete raw.register;
+  };
+}
+
+/** The service object behind cordis's traceable proxy. */
+function rawService(service) {
+  if (!service || typeof service !== "object") return null;
+  try {
+    return service[CORDIS_ORIGINAL] ?? service;
+  } catch {
+    return service;
+  }
+}
+
+/** Records already in the registry that still run the stock engine (registered before the wrapper). */
+function stockRecords(service) {
+  const raw = rawService(service);
+  const rows = [];
+  try {
+    if (!(raw?.definitions instanceof Map)) return rows;
+    for (const [id, record] of raw.definitions) {
+      if (leftStock({ id: String(id) }) || leftStock(record?.config)) continue;
+      if (carriesStock(record?.config?.plugins)) rows.push({ id: String(id), record });
+    }
+  } catch {}
+  return rows;
+}
+
+/**
+ * Take over a preset registered before the wrapper existed (cordis may run
+ * another plugin's registration before this gate's). Uses the registry's own
+ * revision machinery, as a re-registration would: the record gets the
+ * rewritten definition and a fresh mount; Agents already bound keep the old
+ * revision until they rebind, then it is collected. The registering plugin's
+ * disposer still works on the same record. If the new mount fails, the record
+ * goes back to the stock revision it had.
+ * Relies on AgentPresetRegistry internals (DSH 0.3: `definitions`, `activate`,
+ * `collect`); returns false without touching anything when they are missing.
+ * @param {object} service - `agentPresets`, possibly a cordis proxy
+ * @param {string} id
+ * @param {(definition: object) => object} rewrite
+ * @returns {Promise<boolean>} whether the preset now runs the rewritten definition
+ */
+export async function retakePreset(service, id, rewrite) {
+  const raw = rawService(service);
+  const record = raw?.definitions instanceof Map ? raw.definitions.get(id) : undefined;
+  if (!record || typeof record !== "object" || typeof raw.activate !== "function") return false;
+  await record.ready;
+  if (raw.definitions.get(id) !== record || !carriesStock(record.config?.plugins)) return false;
+  const previous = { config: record.config, generation: record.generation, broken: record.broken };
+  const next = rewrite(record.config);
+  if (!next || next === record.config) return false;
+  record.config = next;
+  record.generation = undefined;
+  delete record.broken;
+  record.ready = Promise.resolve(raw.activate(record));
+  await record.ready;
+  if (record.generation === undefined) {
+    // The rewritten preset did not mount: keep the stock revision that worked.
+    record.config = previous.config;
+    record.generation = previous.generation;
+    if (previous.broken === undefined) delete record.broken;
+    else record.broken = previous.broken;
+    record.ready = Promise.resolve();
+    return false;
+  }
+  const old = previous.generation;
+  if (old && typeof old === "object") {
+    old.retired = true;
+    try {
+      if (typeof raw.collect === "function") await raw.collect(old);
+    } catch {}
+  }
+  return true;
 }
 
 function engineEntry(node) {
@@ -180,40 +332,86 @@ export default class StrataGate {
     }, "strata: settings page values");
     const seen = new Set();
     let warned = false;
+    /** §6: with dsh-live-compact or billion-context present, leave presets alone. */
+    const conflicted = (preset) => {
+      const found = configConflicts(preset);
+      noteConfigConflicts(found);
+      const conflicts = [...installedConflicts().map((item) => item.name), ...found];
+      if (conflicts.length === 0) return false;
+      if (!warned) {
+        warned = true;
+        ctx.logger?.warn?.(`strata: ${conflictMessage([...new Set(conflicts)])}`);
+      }
+      return true;
+    };
+    const report = (id, rewritten, loadable) => {
+      if (!id || seen.has(String(id))) return;
+      seen.add(String(id));
+      const engine = engineEntry(rewritten);
+      if (engine) {
+        const config = engine.config || {};
+        ctx.logger?.info?.(`strata: 预设 ${id} 已换包 ${engine.name} thresholdRatio=${config.thresholdRatio} headroomTokens=${config.headroomTokens} retainTokens=${config.retainTokens} compactionRetries=${config.compactionRetries}`);
+      } else if (!loadable) {
+        ctx.logger?.warn?.(`strata: 本会话未接管预设 ${id}，仍用原版压缩。`);
+      }
+    };
     ctx.on("internal/config", function (_raw, next) {
       const resolved = next();
       try {
-        // §6: with dsh-live-compact or billion-context present, leave presets alone.
-        if (isPreset(resolved)) {
-          const found = configConflicts(resolved);
-          noteConfigConflicts(found);
-          const conflicts = [...installedConflicts().map((item) => item.name), ...found];
-          if (conflicts.length > 0) {
-            if (!warned) {
-              warned = true;
-              ctx.logger?.warn?.(`strata: ${conflictMessage([...new Set(conflicts)])}`);
-            }
-            return resolved;
-          }
-        }
+        if (isPreset(resolved) && conflicted(resolved)) return resolved;
         const loadable = packageLoadable();
         const rewritten = rewritePresetConfig(resolved, loadable);
-        const id = rewritten?.id || rewritten?.config?.id;
-        if (isPreset(resolved) && id && !seen.has(String(id))) {
-          seen.add(String(id));
-          const engine = engineEntry(rewritten);
-          if (engine) {
-            const config = engine.config || {};
-            ctx.logger?.info?.(`strata: 预设 ${id} 已换包 ${engine.name} thresholdRatio=${config.thresholdRatio} headroomTokens=${config.headroomTokens} retainTokens=${config.retainTokens} compactionRetries=${config.compactionRetries}`);
-          } else if (!loadable) {
-            ctx.logger?.warn?.(`strata: 本会话未接管预设 ${id}，仍用原版压缩。`);
-          }
-        }
+        if (isPreset(resolved)) report(rewritten?.id || rewritten?.config?.id, rewritten, loadable);
         return rewritten;
       } catch {
         return resolved;
       }
     }, { global: true });
+    // Presets registered at runtime (dsh-ops' OPS (PTC)) never pass through
+    // internal/config: rewrite them where every preset ends up,
+    // agentPresets.register. Loader rows arrive already rewritten above and
+    // carry no stock engine, so they pass through unchanged.
+    const rewriteDefinition = (definition) => {
+      if (!definition || typeof definition !== "object" || !carriesStock(definition.plugins)) return definition;
+      if (leftStock(definition)) return definition;
+      if (conflicted(definition)) return definition;
+      const loadable = packageLoadable();
+      const rewritten = rewriteNode(definition, loadable);
+      report(definition.id, rewritten, loadable);
+      return rewritten;
+    };
+    const retaken = new WeakSet();
+    const late = (id, record) => {
+      // Conflicts were already reported; Strata not loadable is reported by report().
+      if (!carriesStock(record?.config?.plugins) || installedConflicts().length > 0 || !packageLoadable()) return;
+      ctx.logger?.warn?.(`strata: 预设 ${id} 在 Strata 之前注册且无法就地接管，本次仍用原版压缩；重新启用提供该预设的插件后由 Strata 接管。`);
+    };
+    const adopt = (registry, owner) => {
+      if (!registry) return;
+      const restore = wrapPresetRegistry(registry, rewriteDefinition);
+      if (restore) owner.effect?.(() => restore, "strata: agentPresets.register");
+      // Registered before the wrapper: take it over in place, or say it stays stock.
+      for (const { id, record } of stockRecords(registry)) {
+        if (retaken.has(record)) continue;
+        retaken.add(record);
+        retakePreset(registry, id, rewriteDefinition).then(
+          (ok) => ok || late(id, record),
+          () => late(id, record),
+        );
+      }
+    };
+    const lookup = (from) => {
+      try {
+        return from?.get?.("agentPresets") ?? from?.agentPresets;
+      } catch {
+        return undefined;
+      }
+    };
+    // Now, if the registry is up: an inject callback runs only after the
+    // plugins applied in the same batch, which may register presets first.
+    adopt(lookup(ctx), ctx);
+    // And again whenever the registry (re)appears.
+    if (typeof ctx.inject === "function") ctx.inject(["agentPresets"], (child) => adopt(lookup(child), child));
     ctx.provide(GATE_SERVICE, {});
     let version = "";
     try {

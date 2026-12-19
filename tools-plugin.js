@@ -8,6 +8,7 @@ import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import { runCommand } from "./lib/command.js";
 import { readSlatePromptTerms } from "./lib/slate-terms.js";
 import { describeTakeover, takeover } from "./lib/takeover.js";
+import { foreignAgent } from "./lib/agent-scope.js";
 
 export const name = "strata-tools";
 export const inject = ["tools", "compaction"];
@@ -164,6 +165,8 @@ export function apply(ctx) {
     const decision = await next();
     try {
       if (decision?.kind !== "enter" || payload.signal?.aborted) return decision;
+      // Root-scope row: an agent whose preset kept another compaction engine (chat, by default) gets no nudge.
+      if (foreignAgent(ctx, payload.agent)) return decision;
       if (!Array.isArray(decision.messages)) return decision;
       if (!layer.settings.nudge) return decision;
       await layer.resolveWindow(payload.agent, payload.signal);
