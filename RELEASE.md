@@ -27,7 +27,7 @@ A patch release that fixes four issues reported on DSH 0.3: Strata's tools regis
 
 - **Runtime-registered presets are taken over:** Strata now also takes over presets that a plugin registers at runtime through `agentPresets.register`, such as dsh-ops' **OPS (PTC)** (`ops-ptc`). Any agent preset carrying the stock compaction engine is recognised by its shape, so future third-party presets need no Strata update. A preset registered before Strata loads is switched over in place; if that fails it stays on the stock engine and a warning is logged.
 - **Switching presets keeps the record:** the archive belongs to the session, not the preset. After switching a session (for example PTC → OPS (PTC)), earlier cards and folds stay readable and restorable, new cards join the same index, and fold numbering continues.
-- **The chat preset stays stock by default:** DSH 0.3's built-in **chat** preset keeps DSH's stock compaction, as in 0.5.4. To have Strata manage it too, turn on **Take over the chat preset** on the settings page (or set `STRATA_TAKE_OVER_CHAT_PRESET=1`) and restart DSH.
+- **The chat preset stays stock by default:** DSH 0.3's built-in **chat** preset keeps DSH's stock compaction, and its sessions do not go through Strata at all: no cards, folds, archive or fold reminders. Now that the root engine starts on DSH 0.3 (#28), it leaves alone any session whose preset runs another compaction engine. To have Strata manage it too, turn on **Take over the chat preset** on the settings page (or set `STRATA_TAKE_OVER_CHAT_PRESET=1`) and restart DSH.
 
 **Turn-end work when a message is queued (#34, fixes #29)**
 
@@ -309,7 +309,7 @@ Verification: 32 unit tests pass; real-model runs with DeepSeek V4.1 Flash recov
 
 - **接管运行时注册的预设：** 插件通过 `agentPresets.register` 在运行时注册的预设，例如 dsh-ops 的 **OPS (PTC)**（`ops-ptc`），现在也由 Strata 接管。凡是带原版压缩引擎的 Agent 预设都按结构识别，以后新增第三方预设不用再改 Strata。Strata 加载前就已注册的预设会原地切换；切换失败时保持原版引擎，并写一条警告日志。
 - **切换预设不丢记录：** 存档按会话保存，不按预设。同一会话切换预设（例如 PTC → OPS (PTC)）后，之前的卡片和折叠照样能看、能还原，新卡片加进同一份索引，折叠编号接着往下排。
-- **chat 预设默认不接管：** DSH 0.3 内置的 **chat** 预设和 0.5.4 一样继续用官方压缩。想让 Strata 也管 chat，在设置页打开「接管 chat 预设」（或设环境变量 `STRATA_TAKE_OVER_CHAT_PRESET=1`），然后重启 DSH。
+- **chat 预设默认不接管：** DSH 0.3 内置的 **chat** 预设继续用官方压缩，chat 会话完全不经 Strata：没有卡片、折叠、存档和整理提醒。根引擎在 DSH 0.3 上能正常启动后（#28），遇到预设用的是别的压缩引擎的会话一律跳过。想让 Strata 也管 chat，在设置页打开「接管 chat 预设」（或设环境变量 `STRATA_TAKE_OVER_CHAT_PRESET=1`），然后重启 DSH。
 
 **排着下一条消息时的轮末整理（#34，修复 #29）**
 
