@@ -6,6 +6,7 @@ import { pageConfig, setPageConfig, readSettings } from "./lib/settings.js";
 import { checkSettingsReset, profileDirOf } from "./lib/reset.js";
 import { profileName } from "./lib/state.js";
 import { archiveRootFor, archiveTotals, endedArchives, purgeSessions } from "./lib/archive.js";
+import { followDeletedSessions, onRootConfirmed } from "./lib/follow.js";
 import { createDiagnosisService, DIAGNOSIS_SERVICE, noteConfigConflicts } from "./lib/diagnosis.js";
 import { ARCHIVE_SERVICE, createArchiveService } from "./lib/archive-service.js";
 import { setFamilySource, strataFamily } from "./lib/strata-family.js";
@@ -309,13 +310,43 @@ export default class StrataGate {
       } catch {}
     };
     resetCheck();
+    // Archives of sessions deleted from disk (lib/follow.js). A look that ran
+    // before this process confirmed the session backend did nothing; it looks
+    // again as soon as the backend is first confirmed.
+    let followRunning = false;
+    let unwatchConfirm = null;
+    // Set when the gate is unloaded: a look waiting for the session service stops.
+    const followStop = new AbortController();
+    const follow = () => {
+      if (followRunning || followStop.signal.aborted) return;
+      followRunning = true;
+      let root;
+      try {
+        root = archiveRootFor(readSettings());
+      } catch {
+        followRunning = false;
+        return;
+      }
+      followDeletedSessions(ctx, root, { signal: followStop.signal }).then((result) => {
+        if (result?.reason === "backend-unconfirmed" && !unwatchConfirm && !followStop.signal.aborted) {
+          unwatchConfirm = onRootConfirmed(() => {
+            unwatchConfirm = null;
+            follow();
+          });
+        }
+      }, () => {}).finally(() => {
+        followRunning = false;
+      });
+    };
     let lastUpkeep = 0;
     const upkeep = () => {
-      if (Date.now() - lastUpkeep < UPKEEP_MS) return;
+      // A minute's slack: the 6-hour interval runs 30 s behind the first upkeep.
+      if (Date.now() - lastUpkeep < UPKEEP_MS - 60_000) return;
       lastUpkeep = Date.now();
       try {
         archiveUpkeep(readSettings(), ctx.logger);
       } catch {}
+      follow();
     };
     const timer = setTimeout(upkeep, 30_000);
     timer.unref?.();
@@ -330,6 +361,8 @@ export default class StrataGate {
     ctx.effect?.(() => () => {
       clearTimeout(timer);
       clearInterval(interval);
+      followStop.abort();
+      unwatchConfirm?.();
       setPageConfig(null);
     }, "strata: settings page values");
     const seen = new Set();

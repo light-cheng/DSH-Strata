@@ -150,7 +150,11 @@
     "ruleGrowth": "；整理过一次后，要等可折叠内容再增长约 {step}，或占用超过 {forced}（强制线，兜底），才再整理",
     "scaleNote": "（按 ×{scale} 换算）",
     "scaleNoteRange": "（按 ×{from}–×{to} 换算）",
-    "reset": "提醒：设置可能被重置"
+    "reset": "提醒：设置可能被重置",
+    "followBlocked": "注意：会话文件不见了，存档暂时保留",
+    "followBlockedBody": "{n} 个会话的文件不见了，而且是同时消失的。为防误删，存档先保留，连续 7 天都不在才删，最早 {date} 删除（检查失败的时间不计，日期会顺延）。",
+    "followBlockedFirst": "想提前清理，首选在存档目录 {dir} 里删掉这些文件夹：{list}",
+    "followBlockedAlt": "备选：/strata purge ended，它会清理全部已结束会话的存档（已归档的除外），不只是这几个。"
   },
   "purgeEnded": {
     "warning": "/strata purge ended 会删除已结束会话的本地存档：{sessions} 个会话，{mb} MB（不含本会话、本进程里打开的会话、另一个仍在运行的 DSH 正在写的会话，以及 DSH 里已归档的会话），且无法撤销。之后再打开这些会话，它们的折叠和卡片原文无法从存档还原（DSH 会话日志里仍有原始事件）。",
@@ -161,7 +165,8 @@
     "confirmArchived": "确定要删除，请发送：/strata purge ended archived confirm",
     "keptArchived": "已保留：{sessions} 个 DSH 里已归档的会话。",
     "keptUnknown": "已保留：{sessions} 个读不到 DSH 归档状态的会话（这个 profile 没有会话归档功能，或还没准备好）。",
-    "includeArchived": "要连它们一起清理：/strata purge ended archived"
+    "includeArchived": "要连它们一起清理：/strata purge ended archived",
+    "incomplete": "有 {sessions} 个存档没删干净（有文件或文件夹删不掉），已原样保留，之后可以再清理。"
   },
   "purgeUsage": "用法：/strata purge [confirm] · /strata purge ended [confirm] · /strata purge ended archived [confirm]。没有删除任何东西。",
   "mode": {

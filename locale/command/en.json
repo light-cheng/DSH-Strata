@@ -150,7 +150,11 @@
     "ruleGrowth": "; after one lands, the next waits until about {step} more can be folded, or usage passes {forced} (the force line, a fallback)",
     "scaleNote": " (converted at ×{scale})",
     "scaleNoteRange": " (converted at ×{from}–×{to})",
-    "reset": "Notice: settings may have been reset"
+    "reset": "Notice: settings may have been reset",
+    "followBlocked": "Notice: session files are gone, archives kept for now",
+    "followBlockedBody": "{n} sessions' files are gone from disk at once. To be safe their archives are kept until the sessions have been gone for 7 days; the earliest delete is {date} (time when checks fail is not counted, so the date can move later).",
+    "followBlockedFirst": "To clean up early, preferably delete these folders in the archive folder {dir}: {list}",
+    "followBlockedAlt": "Alternative: /strata purge ended, which clears the archives of every ended session (except archived ones), not only these."
   },
   "purgeEnded": {
     "warning": "/strata purge ended deletes the local archives of ended sessions: {sessions} session(s), {mb} MB (not this session, sessions open in this process, sessions another running DSH is writing, or sessions archived in DSH). This cannot be undone: if you reopen those sessions, their folds and cards can no longer be restored from the archive (DSH's session log still holds the original events).",
@@ -161,7 +165,8 @@
     "confirmArchived": "To delete them, send: /strata purge ended archived confirm",
     "keptArchived": "Kept: {sessions} archived session(s) in DSH.",
     "keptUnknown": "Kept: {sessions} session(s) whose DSH archive state could not be read (this profile has no session archive, or it is not ready yet).",
-    "includeArchived": "To delete those too: /strata purge ended archived"
+    "includeArchived": "To delete those too: /strata purge ended archived",
+    "incomplete": "{sessions} archive(s) could not be fully removed (a file or folder could not be deleted); they are kept as they are and can be removed again later."
   },
   "purgeUsage": "Usage: /strata purge [confirm] · /strata purge ended [confirm] · /strata purge ended archived [confirm]. Nothing was deleted.",
   "mode": {
