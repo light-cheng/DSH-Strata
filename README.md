@@ -165,7 +165,7 @@ Read-only figures live in `/strata detail`: mode and where it came from, window 
 
 To clear such an archive by hand, first make sure no DSH has that session open. Then delete the session's folder in the archive folder, or delete only its `owner` file and run `/strata purge ended`.
 
-A write that was cut off can leave a `<name>.tmp-<pid>-<hex>` file. Strata removes it once its process has exited and it is over an hour old. If a session's card index is found broken, it is kept as `cards.json.bad` and rebuilt from the session log as far as possible; cards and originals are not affected. Purging the archive removes both.
+A write that was cut off can leave a `<name>.tmp-<pid>-<hex>` file. Strata removes it once its process has exited and it is over an hour old. If a session's card index is found broken, it is kept as `cards.json.bad` and rebuilt from the session log as far as possible; cards and originals are not affected. Two DSH processes writing one session's card index take turns through a short-lived `cards.json.lock`; a lock left by a process that was killed is broken at once. Purging the archive removes all of these.
 
 **Archives follow sessions you delete.** DSH has no delete button: you delete a session's folder yourself or have a model do it. Strata notices and removes that session's archive, carefully:
 
