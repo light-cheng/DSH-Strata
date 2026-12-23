@@ -151,9 +151,9 @@
     "scaleNote": "（按 ×{scale} 换算）",
     "scaleNoteRange": "（按 ×{from}–×{to} 换算）",
     "reset": "提醒：设置可能被重置",
-    "followBlocked": "注意：会话文件不见了，存档没有删",
-    "followBlockedBody": "{n} 个会话的文件不见了，同时消失的太多，为防误删，存档没有删。",
-    "followBlockedFirst": "首选：在存档目录 {dir} 里删掉这些文件夹：{list}",
+    "followBlocked": "注意：会话文件不见了，存档暂时保留",
+    "followBlockedBody": "{n} 个会话的文件不见了，而且是同时消失的。为防误删，存档先保留，连续 7 天都不在才删，最早 {date} 删除（检查失败的时间不计，日期会顺延）。",
+    "followBlockedFirst": "想提前清理，首选在存档目录 {dir} 里删掉这些文件夹：{list}",
     "followBlockedAlt": "备选：/strata purge ended，它会清理全部已结束会话的存档（已归档的除外），不只是这几个。"
   },
   "purgeEnded": {

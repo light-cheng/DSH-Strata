@@ -151,9 +151,9 @@
     "scaleNote": " (converted at ×{scale})",
     "scaleNoteRange": " (converted at ×{from}–×{to})",
     "reset": "Notice: settings may have been reset",
-    "followBlocked": "Notice: session files are gone, archives kept",
-    "followBlockedBody": "{n} sessions' files are gone from disk at once; their archives were not deleted (too many vanished together, so they are kept to be safe).",
-    "followBlockedFirst": "Preferred: delete these folders in the archive folder {dir}: {list}",
+    "followBlocked": "Notice: session files are gone, archives kept for now",
+    "followBlockedBody": "{n} sessions' files are gone from disk at once. To be safe their archives are kept until the sessions have been gone for 7 days; the earliest delete is {date} (time when checks fail is not counted, so the date can move later).",
+    "followBlockedFirst": "To clean up early, preferably delete these folders in the archive folder {dir}: {list}",
     "followBlockedAlt": "Alternative: /strata purge ended, which clears the archives of every ended session (except archived ones), not only these."
   },
   "purgeEnded": {
