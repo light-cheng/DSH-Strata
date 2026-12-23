@@ -110,6 +110,8 @@ test("a provider switch with the same model name re-resolves too", async () => {
   assert.equal(await layer.resolveWindow(agent), 256_000);
   assert.deepEqual(llm.calls, ["p/big", "q/big"]);
   assert.deepEqual(layer.state(agent).route, { provider: "q", model: "big" });
+  assert.equal(layer.state(agent).maxTokens, 8_000);
+  assert.equal(layer.routeOf(agent).maxTokens, 8_000);
 });
 
 test("a failed lookup for the new model never keeps the old model's window; it falls back and asks again", async () => {
@@ -119,10 +121,13 @@ test("a failed lookup for the new model never keeps the old model's window; it f
   switchTo(session, "small");
   // Before anything re-resolves, the old window is not passed off as the new model's.
   assert.notEqual(layer.windowOf(agent), 1_000_000, "windowOf right after the switch");
+  assert.equal(layer.layout(session).tail.capTokens, FALLBACK * 0.1, "the tail cap uses the fallback before anything re-resolves");
   assert.equal(await layer.resolveWindow(agent), FALLBACK, "falls back to settings.contextWindow");
   assert.equal(layer.windowOf(agent), FALLBACK);
   assert.equal(layer.layout(session).tail.capTokens, FALLBACK * 0.1);
   assert.deepEqual(layer.state(agent).route, { provider: "p", model: "small" }, "the route is the new one even without a window");
+  assert.notEqual(layer.state(agent).maxTokens, 64_000, "the old model's output reservation is gone");
+  assert.equal(layer.routeOf(agent).maxTokens, 0, "only the current header's maxTokens (none here) until resolved");
   llm.failing.delete("small");
   assert.equal(await layer.resolveWindow(agent), 200_000, "the next call asks again");
   assert.equal(layer.windowOf(agent), 200_000);
@@ -206,4 +211,177 @@ test("a switch clears the old window's regrowth hold and keeps the nudge bookkee
   state.autoExhausted = true;
   await layer.resolveWindow(agent);
   assert.equal(state.autoExhausted, true);
+});
+
+/** A catalogue whose lookups finish only when the test says so, in any order. */
+function manualCatalogue(models) {
+  const lookups = [];
+  return {
+    lookups,
+    models,
+    resolveModelInfo(provider, model) {
+      let finish;
+      let fail;
+      const promise = new Promise((resolve, reject) => {
+        finish = () => resolve({ context: { contextWindow: models[model].window }, defaultMaxTokens: models[model].maxTokens });
+        fail = () => reject(new Error(`no model info for ${model}`));
+      });
+      lookups.push({ model: `${provider}/${model}`, finish, fail });
+      return promise;
+    },
+  };
+}
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+test("a late lookup for a model the session already left is dropped (lookups finish in reverse order)", async () => {
+  const { session, agent, layer, ctx } = setup();
+  const llm = manualCatalogue({ big: { window: 1_000_000, maxTokens: 64_000 }, small: { window: 200_000, maxTokens: 32_000 } });
+  ctx.llm = llm;
+  const first = layer.resolveWindow(agent);
+  await tick();
+  llm.lookups[0].finish();
+  assert.equal(await first, 1_000_000);
+  switchTo(session, "small");
+  const late = layer.resolveWindow(agent); // waits for small
+  await tick();
+  switchTo(session, "big");
+  const back = layer.resolveWindow(agent); // big again: asks again
+  await tick();
+  assert.deepEqual(llm.lookups.map((item) => item.model), ["p/big", "p/small", "p/big"]);
+  llm.lookups[2].finish();
+  assert.equal(await back, 1_000_000);
+  llm.lookups[1].finish(); // small answers last
+  const lateWindow = await late;
+  assert.notEqual(lateWindow, 200_000, "the caller waiting on small is not handed small's window after the switch back");
+  assert.equal(lateWindow, 1_000_000, "it gets the current model's window");
+  const state = layer.state(agent);
+  assert.equal(state.window, 1_000_000);
+  assert.deepEqual(state.route, { provider: "p", model: "big" });
+  assert.equal(state.maxTokens, 64_000);
+  assert.equal(layer.windowOf(agent), 1_000_000);
+  assert.equal(layer.routeOf(agent).maxTokens, 64_000);
+});
+
+test("a late failed lookup for a model the session already left changes nothing", async () => {
+  const { session, agent, layer, ctx } = setup();
+  const llm = manualCatalogue({ big: { window: 1_000_000, maxTokens: 64_000 }, small: { window: 200_000, maxTokens: 32_000 } });
+  ctx.llm = llm;
+  const first = layer.resolveWindow(agent);
+  await tick();
+  llm.lookups[0].finish();
+  await first;
+  switchTo(session, "small");
+  const late = layer.resolveWindow(agent);
+  await tick();
+  switchTo(session, "big");
+  const back = layer.resolveWindow(agent);
+  await tick();
+  llm.lookups[2].finish();
+  await back;
+  llm.lookups[1].fail();
+  assert.equal(await late, 1_000_000);
+  assert.deepEqual(layer.state(agent).route, { provider: "p", model: "big" });
+  assert.equal(layer.state(agent).maxTokens, 64_000);
+});
+
+test("an older lookup for the same model does not overwrite a newer one", async () => {
+  const { session, agent, layer, ctx } = setup();
+  const llm = manualCatalogue({ big: { window: 1_000_000, maxTokens: 64_000 }, small: { window: 200_000, maxTokens: 32_000 } });
+  ctx.llm = llm;
+  const old = layer.resolveWindow(agent); // big, slow
+  await tick();
+  switchTo(session, "small");
+  const mid = layer.resolveWindow(agent);
+  await tick();
+  switchTo(session, "big");
+  llm.models.big = { window: 900_000, maxTokens: 16_000 };
+  const fresh = layer.resolveWindow(agent);
+  await tick();
+  llm.lookups[2].finish();
+  assert.equal(await fresh, 900_000);
+  llm.models.big = { window: 1_000_000, maxTokens: 64_000 };
+  llm.lookups[0].finish();
+  assert.equal(await old, 900_000);
+  llm.lookups[1].finish();
+  await mid;
+  assert.equal(layer.windowOf(agent), 900_000);
+  assert.equal(layer.state(agent).maxTokens, 16_000);
+});
+
+test("the dock ends on the current model's window when lookups finish in reverse order", async () => {
+  const { engine, session, agent, layer, ctx } = setup();
+  const llm = manualCatalogue({ big: { window: 1_000_000, maxTokens: 64_000 }, small: { window: 200_000, maxTokens: 32_000 } });
+  ctx.llm = llm;
+  addUser(session, "hello");
+  addAssistantText(session, "hi");
+  const first = engine.publishUsage(agent);
+  await tick();
+  llm.lookups[0].finish();
+  await first;
+  switchTo(session, "small");
+  const late = engine.publishUsage(agent);
+  await tick();
+  switchTo(session, "big");
+  const back = engine.publishUsage(agent);
+  await tick();
+  llm.lookups[2].finish();
+  await back;
+  llm.lookups[1].finish();
+  await late;
+  assert.equal(readActivity(session.id).usage.window, 1_000_000);
+  assert.equal(readActivity(session.id).usage.route.maxTokens, 64_000);
+});
+
+test("a first lookup that fails still records the route, so a later switch is seen", async () => {
+  const { session, agent, layer, llm } = setup();
+  llm.failing.add("big");
+  assert.equal(await layer.resolveWindow(agent), FALLBACK);
+  assert.deepEqual(layer.state(agent).route, { provider: "p", model: "big" }, "route recorded before the lookup");
+  layer.state(agent).autoExhausted = true;
+  llm.failing.add("small");
+  switchTo(session, "small");
+  assert.equal(await layer.resolveWindow(agent), FALLBACK);
+  assert.deepEqual(layer.state(agent).route, { provider: "p", model: "small" });
+  assert.equal(layer.state(agent).autoExhausted, false, "the switch cleared the hold");
+});
+
+test("a hold set on the fallback window is cleared once the real window resolves", async () => {
+  const { agent, layer, llm } = setup();
+  llm.failing.add("big");
+  assert.equal(await layer.resolveWindow(agent), FALLBACK);
+  layer.state(agent).autoExhausted = true; // an automatic fold judged against the fallback
+  assert.equal(await layer.resolveWindow(agent), FALLBACK, "still failing: nothing changes");
+  assert.equal(layer.state(agent).autoExhausted, true);
+  llm.failing.delete("big");
+  assert.equal(await layer.resolveWindow(agent), 1_000_000);
+  assert.equal(layer.state(agent).autoExhausted, false);
+});
+
+test("right after a switch, before any lookup, the fold lines use the new model's policy and header", async () => {
+  const { engine, session, agent, layer } = setup();
+  engine.config = { ...engine.config, modelPolicies: [
+    { provider: "p", model: "big", headroomTokens: 300_000, thresholdRatio: 0.5 },
+    { provider: "p", model: "small", headroomTokens: 10_000, thresholdRatio: 0.9 },
+  ] };
+  await layer.resolveWindow(agent);
+  assert.equal(layer.routeOf(agent).headroomTokens, 300_000);
+  switchTo(session, "small");
+  const route = layer.routeOf(agent);
+  assert.deepEqual(route, { maxTokens: 0, headroomTokens: 10_000, thresholdRatio: 0.9 }, "small's policy; no old output reservation");
+  assert.deepEqual(layer.foldLines(agent), foldLines(layer.settings, { window: FALLBACK, ...route }));
+  session.route = { ...session.route, maxTokens: 4_000 };
+  assert.equal(layer.routeOf(agent).maxTokens, 4_000, "the current header's maxTokens counts");
+});
+
+test("switching back to a model used before asks again and uses the new answer", async () => {
+  const { session, agent, layer, llm } = setup();
+  assert.equal(await layer.resolveWindow(agent), 1_000_000);
+  switchTo(session, "small");
+  assert.equal(await layer.resolveWindow(agent), 200_000);
+  llm.models.big = { window: 800_000, maxTokens: 12_000 };
+  switchTo(session, "big");
+  assert.equal(await layer.resolveWindow(agent), 800_000);
+  assert.equal(layer.state(agent).maxTokens, 12_000);
+  assert.deepEqual(llm.calls, ["p/big", "p/small", "p/big"]);
 });
