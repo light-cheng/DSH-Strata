@@ -160,6 +160,7 @@
     "followBlockedAlt": "备选：/strata purge ended，它会清理全部已结束会话的存档（已归档的除外），不只是这几个。"
   },
   "purgeEnded": {
+    "keptOld": "保留了 {sessions} 个旧版 Strata（0.5.5 或更早）留下的存档：旧版记的进程号可能不准，24 小时内动过的，或可能还有 DSH 开着的，先不删。确认没有 DSH 开着它们，可以自己到存档目录删掉对应的文件夹。",
     "warning": "/strata purge ended 会删除已结束会话的本地存档：{sessions} 个会话，{mb} MB（不含本会话、本进程里打开的会话、另一个仍在运行的 DSH 正在写的会话，以及 DSH 里已归档的会话），且无法撤销。之后再打开这些会话，它们的折叠和卡片原文无法从存档还原（DSH 会话日志里仍有原始事件）。",
     "confirm": "确定要删除，请发送：/strata purge ended confirm",
     "done": "已删除 {sessions} 个已结束会话的存档：{files} 个文件，{mb} MB。",
