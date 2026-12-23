@@ -13,11 +13,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
-const { recordSessionSource, followDeletedSessions, followNotice, massBlocked, readSource, SOURCE_FILE, MISSING_FILE, RECHECK_MS, resetFollowState } = await import("../lib/follow.js");
+const { recordSessionSource, followDeletedSessions, followNotice, formatDay, massBlocked, readSource, SOURCE_FILE, MISSING_FILE, RECHECK_MS, MASS_WAIT_MS, resetFollowState } = await import("../lib/follow.js");
 
 const base = mkdtempSync(join(tmpdir(), "strata-follow-"));
 after(() => rmSync(base, { recursive: true, force: true }));
 const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 let n = 0;
 
 // --- a fake DSH (mirrors format.ts encodeSegment / projectKey closely enough for test paths)
@@ -272,10 +273,12 @@ test("root missing, unreadable or empty, or a DSH read error: keep, and that loo
   assert.equal(r.kept, "root-absent");
   renameSync(hidden, w.sessionsRoot);
 
-  assert.equal(readFileSync(join(gone.archive, MISSING_FILE), "utf8"), marker, "bad looks leave the first sighting as it was");
+  assert.equal(readFileSync(join(gone.archive, MISSING_FILE), "utf8"), marker, "bad looks leave the timer as it was");
   assert.ok(existsSync(join(gone.archive, "cut-1-0123abcd.txt")));
   r = await w.sweep(due);
-  assert.equal(r.deleted, 1, "a good look after 24 h deletes");
+  assert.equal(r.deleted, 0, "the time across bad looks does not count");
+  r = await w.sweep(due + RECHECK_MS + 1);
+  assert.equal(r.deleted, 1, "24 h between two good looks deletes");
 });
 
 test("another DSH_HOME / profile root: archives recorded under a different root are not touched", async () => {
@@ -357,73 +360,199 @@ test("open here or owned by another running DSH: kept", async () => {
   assert.ok(existsSync(join(other.archive, "cut-1-0123abcd.txt")));
 });
 
-test("mass disappearance: more than 3, or 2+ that are over 20%, blocks the whole batch and says how to clean by hand", async () => {
+/** n tracked sessions, all deleted from disk; plus `keep` sessions still on disk. */
+async function vanished(w, prefix, n, keep = 0) {
+  const gone = [];
+  for (let i = 0; i < n; i++) gone.push(await tracked(w, `${prefix}${i}`));
+  const kept = [];
+  for (let i = 0; i < keep; i++) kept.push(await tracked(w, `${prefix}keep${i}`));
+  const saved = gone.map((s) => readFileSync(s.log));
+  for (const s of gone) w.deleteSession(s);
+  const restore = (i) => { mkdirSync(gone[i].sessionDir, { recursive: true }); writeFileSync(gone[i].log, saved[i]); };
+  return { gone, kept, restore };
+}
+const kept = (s) => existsSync(join(s.archive, "cut-1-0123abcd.txt"));
+const timer = (s) => JSON.parse(readFileSync(join(s.archive, MISSING_FILE), "utf8"));
+
+test("mass (rule 1): over the threshold the whole batch waits 7 days, then goes; one tick short keeps it", async () => {
   resetFollowState();
   const w = world();
-  const all = [];
-  for (let i = 0; i < 4; i++) all.push(await tracked(w, `sess-mass${i}`));
-  for (const s of all) w.deleteSession(s);
-  await w.sweep(1_000);
-  const r = await w.sweep(1_000 + RECHECK_MS + 1);
-  assert.equal(r.deleted, 0);
+  const { gone } = await vanished(w, "sess-m7-", 4);
+  const t0 = 1_000_000;
+  let r = await w.sweep(t0);
   assert.equal(r.blocked, true);
-  for (const s of all) assert.ok(existsSync(join(s.archive, "cut-1-0123abcd.txt")));
-  const warn = w.logs.find((l) => l.startsWith("warn"));
-  assert.ok(warn && warn.includes(w.archiveRoot), "warning names the archive folder");
-  for (const s of all) assert.ok(warn.includes(s.key), "and the folders to delete");
-  assert.ok(warn.indexOf(w.archiveRoot) < warn.indexOf("/strata purge ended"), "deleting the listed folders comes first");
-  assert.match(warn, /全部已结束会话/, "purge ended is the fallback and says it clears every ended session");
+  assert.equal(r.deleted, 0);
+  assert.ok(gone.every((s) => timer(s).mass === true), "the batch is marked as a mass disappearance");
+  r = await w.sweep(t0 + RECHECK_MS + 1);
+  assert.equal(r.deleted, 0, "24 h is not enough for a mass batch");
+  r = await w.sweep(t0 + MASS_WAIT_MS - 1);
+  assert.equal(r.deleted, 0, "one tick short of 7 days: kept");
+  assert.ok(gone.every(kept));
+  r = await w.sweep(t0 + MASS_WAIT_MS);
+  assert.equal(r.deleted, 4, "a full 7 days: the batch goes");
+  assert.ok(gone.every((s) => !existsSync(s.archive)));
+  assert.equal(followNotice(w.archiveRoot), null, "all cleared: no notice");
 });
 
-test("mass block notice: shown in /strata detail (zh/en) until a good check no longer blocks", async () => {
+test("mass (rule 2): one session back within 7 days is cancelled alone; a later disappearance starts over", async () => {
   resetFollowState();
   const w = world();
-  const all = [];
-  for (let i = 0; i < 4; i++) all.push(await tracked(w, `sess-note${i}`));
-  const saved = all.map((s) => readFileSync(s.log));
-  for (const s of all) w.deleteSession(s);
-  await w.sweep(1_000);
-  const notice = followNotice();
-  assert.equal(notice?.count, 4);
-  assert.deepEqual([...notice.folders].sort(), all.map((s) => s.key).sort());
-  assert.equal(notice.archiveRoot, w.archiveRoot);
+  const { gone, restore } = await vanished(w, "sess-m2-", 4, 16);
+  const t0 = 2_000_000;
+  await w.sweep(t0);
+  restore(0);
+  await w.sweep(t0 + DAY);
+  assert.ok(!existsSync(join(gone[0].archive, MISSING_FILE)), "its pending delete is cancelled");
+  assert.ok(gone.slice(1).every((s) => timer(s).mass), "the others keep waiting");
+  const r = await w.sweep(t0 + MASS_WAIT_MS);
+  assert.equal(r.deleted, 3);
+  assert.ok(kept(gone[0]));
+  w.deleteSession(gone[0]);
+  const t1 = t0 + MASS_WAIT_MS + 1;
+  await w.sweep(t1);
+  assert.equal(timer(gone[0]).accrued, 0, "starts from zero");
+  await w.sweep(t1 + RECHECK_MS - 1);
+  assert.ok(kept(gone[0]), "alone now: the 24 h clock, from the new sighting");
+  await w.sweep(t1 + RECHECK_MS);
+  assert.ok(!existsSync(gone[0].archive));
+});
+
+test("mass (rule 3): time across bad looks is not counted; the delete date moves out", async () => {
+  resetFollowState();
+  const w = world();
+  const { gone } = await vanished(w, "sess-m3-", 4);
+  const t0 = 3_000_000;
+  await w.sweep(t0);
+  await w.sweep(t0 + DAY);
+  assert.equal(timer(gone[0]).accrued, DAY);
+  const before = followNotice(w.archiveRoot, t0 + DAY);
+  const { renameSync } = await import("node:fs");
+  const away = join(w.dir, "away");
+  renameSync(w.sessionsRoot, away);
+  for (let d = 2; d <= 7; d++) {
+    const r = await w.sweep(t0 + d * DAY);
+    assert.equal(r.kept, "root-absent");
+  }
+  renameSync(away, w.sessionsRoot);
+  let r = await w.sweep(t0 + 7 * DAY + 1);
+  assert.equal(r.deleted, 0, "6 days with the folder away do not count: not due");
+  assert.equal(timer(gone[0]).accrued, DAY, "nothing added across the bad looks");
+  const after = followNotice(w.archiveRoot, t0 + 7 * DAY + 1);
+  assert.equal(after.earliest - before.earliest, 6 * DAY + 1, "the date moved out by the paused time");
+  r = await w.sweep(t0 + 13 * DAY);
+  assert.equal(r.deleted, 0);
+  r = await w.sweep(t0 + 13 * DAY + 1);
+  assert.equal(r.deleted, 4, "7 days of good looks in total");
+});
+
+test("mass (rule 4): timers survive a restart; a broken timer starts over; a clock going back adds nothing", async () => {
+  resetFollowState();
+  const w = world();
+  const { gone, kept: [anchor] } = await vanished(w, "sess-m4-", 4, 1);
+  const t0 = 4_000_000;
+  await w.sweep(t0);
+  await w.sweep(t0 + 3 * DAY);
+  // Restart: a new process confirms the root again from a live session.
+  resetFollowState();
+  assert.equal((await recordSessionSource(w.ctx, anchor.id, anchor.archive)).written, true);
+  writeFileSync(join(gone[3].archive, MISSING_FILE), "{broken");
+  // Clock goes back for one look.
+  await w.sweep(t0 + 2 * DAY);
+  assert.equal(timer(gone[0]).accrued, 3 * DAY, "going back adds nothing");
+  assert.equal(timer(gone[3]).accrued, 0, "a broken timer starts over");
+  assert.equal(timer(gone[3]).mass, true, "and is still part of the mass batch");
+  const r = await w.sweep(t0 + 2 * DAY + 4 * DAY);
+  assert.equal(r.deleted, 3, "the persisted 3 days + 4 more = 7: those go");
+  assert.ok(kept(gone[3]), "the restarted one waits its own 7 days");
+});
+
+test("mass (rule 5): once in a mass batch, a session keeps the 7 days though the others come back", async () => {
+  resetFollowState();
+  const w = world();
+  const { gone, restore } = await vanished(w, "sess-m5-", 4, 16);
+  const t0 = 5_000_000;
+  await w.sweep(t0);
+  restore(1);
+  restore(2);
+  restore(3);
+  await w.sweep(t0 + HOUR);
+  let r = await w.sweep(t0 + RECHECK_MS + 1);
+  assert.equal(r.blocked, false, "one missing is below the threshold now");
+  assert.equal(r.deleted, 0, "but it stays on the 7-day clock");
+  assert.equal(timer(gone[0]).mass, true);
+  r = await w.sweep(t0 + MASS_WAIT_MS);
+  assert.equal(r.deleted, 1);
+});
+
+test("mass (rule 6): the last look before deleting still applies", async () => {
+  resetFollowState();
+  const w = world();
+  const { gone } = await vanished(w, "sess-m6-", 4);
+  const t0 = 6_000_000;
+  await w.sweep(t0);
+  writeFileSync(join(gone[0].archive, "owner"), String(process.ppid));
+  const r = await w.sweep(t0 + MASS_WAIT_MS);
+  assert.equal(r.deleted, 3, "the one now owned by a running DSH stays");
+  assert.ok(kept(gone[0]));
+});
+
+test("mass notice: log and /strata detail (zh/en) give the count, the earliest date and how to clean up first", async () => {
+  resetFollowState();
+  const w = world();
+  const { gone, restore } = await vanished(w, "sess-note", 4);
+  const t0 = Date.now();
+  await w.sweep(t0);
+  const warn = w.logs.filter((l) => l.startsWith("warn")).at(-1);
+  const day = formatDay(t0 + MASS_WAIT_MS);
+  assert.ok(warn.includes("4") && warn.includes(day), "log: count and earliest date");
+  assert.ok(warn.includes(w.archiveRoot) && warn.indexOf(w.archiveRoot) < warn.indexOf("/strata purge ended"), "log: delete the folders first");
+  for (const s of gone) assert.ok(warn.includes(s.key));
+  assert.match(warn, /全部已结束会话/);
+
+  const notice = followNotice(w.archiveRoot);
+  assert.equal(notice.count, 4);
+  assert.deepEqual(notice.entries.map((e) => e.folder).sort(), gone.map((s) => s.key).sort());
 
   const { default: Engine } = await import("../index.js");
   const { fakeContext, fakeAgent, FakeSession } = await import("./helpers/fake-dsh.mjs");
   const { runCommand } = await import("../lib/command.js");
-  const engine = new Engine(fakeContext({}), {});
-  const agent = fakeAgent(new FakeSession({ id: "detail-note", cwd: w.dir }));
-  const zh = runCommand(engine.strataLayer, agent, "detail", { language: "zh", reset: null }).text;
-  const en = runCommand(engine.strataLayer, agent, "detail", { language: "en", reset: null }).text;
-  assert.match(zh, /4 个会话的文件不见了/);
-  assert.match(zh, /存档没有删/);
-  assert.match(zh, /全部已结束会话/);
-  assert.match(en, /4 sessions' files are gone/);
-  assert.match(en, /archives were not deleted/);
-  assert.match(en, /every ended session/);
-  for (const text of [zh, en]) {
-    assert.ok(text.includes(w.archiveRoot.replace(/\\/g, "/")));
-    for (const s of all) assert.ok(text.includes(s.key));
-    assert.ok(text.indexOf(all[0].key) < text.indexOf("/strata purge ended"), "folders first, purge ended as the fallback");
-  }
+  process.env.STRATA_SHADOW_DIR = w.archiveRoot;
+  try {
+    const engine = new Engine(fakeContext({}), {});
+    const agent = fakeAgent(new FakeSession({ id: "detail-note", cwd: w.dir }));
+    const detail = (language) => runCommand(engine.strataLayer, agent, "detail", { language }).text;
+    let zh = detail("zh");
+    let en = detail("en");
+    assert.match(zh, /4 个会话的文件不见了/);
+    assert.match(en, /4 sessions' files are gone/);
+    for (const text of [zh, en]) {
+      assert.ok(text.includes(day), "earliest delete date");
+      assert.ok(text.includes(w.archiveRoot.replace(/\\/g, "/")));
+      for (const s of gone) assert.ok(text.includes(s.key));
+      assert.ok(text.indexOf(gone[0].key) < text.indexOf("/strata purge ended"));
+    }
+    assert.match(zh, /全部已结束会话/);
+    assert.match(en, /every ended session/);
 
-  // A look that does not count (root gone) leaves the notice.
-  const hidden = join(w.dir, "away");
-  const { renameSync } = await import("node:fs");
-  renameSync(w.sessionsRoot, hidden);
-  await w.sweep(2_000);
-  assert.ok(followNotice(), "a bad look does not clear it");
-  renameSync(hidden, w.sessionsRoot);
+    // A fifth vanishes two days later: different dates are listed per session.
+    const late = await tracked(w, "sess-notelate");
+    w.deleteSession(late);
+    await w.sweep(t0 + 2 * DAY);
+    en = detail("en");
+    assert.ok(en.includes(`${late.key} (${formatDay(t0 + 2 * DAY + MASS_WAIT_MS)})`), "the later one has its own date");
+    assert.ok(en.includes(`${gone[0].key} (${formatDay(t0 + MASS_WAIT_MS)})`));
 
-  // Three come back: one missing is not blocked → notice goes away.
-  for (let i = 1; i < 4; i++) {
-    mkdirSync(all[i].sessionDir, { recursive: true });
-    writeFileSync(all[i].log, saved[i]);
+    // All back → the notice is gone.
+    for (let i = 0; i < gone.length; i++) restore(i);
+    mkdirSync(late.sessionDir, { recursive: true });
+    writeFileSync(late.log, "{}\n");
+    await w.sweep(t0 + 3 * DAY);
+    assert.equal(followNotice(w.archiveRoot), null);
+    assert.doesNotMatch(detail("en"), /files are gone/);
+    assert.doesNotMatch(detail("zh"), /文件不见了/);
+  } finally {
+    delete process.env.STRATA_SHADOW_DIR;
   }
-  await w.sweep(3_000);
-  assert.equal(followNotice(), null);
-  const after = runCommand(engine.strataLayer, agent, "detail", { language: "en", reset: null }).text;
-  assert.doesNotMatch(after, /files are gone/);
 });
 
 test("mass rule: one missing archive is never blocked; 2–3 only when within 20%", () => {
