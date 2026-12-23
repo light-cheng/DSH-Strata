@@ -18,7 +18,7 @@ import { estimateFold, isRejection, kTokens, landingGate, StrataRejection } from
 import { archiveRootFor, recordCard, slashPath } from "./lib/archive.js";
 import { readSettings } from "./lib/settings.js";
 import { readArchiveState } from "./lib/retention.js";
-import { recordSessionSource } from "./lib/follow.js";
+import { claimSourceFolder, recordSessionSource } from "./lib/follow.js";
 import { scheduleScrub } from "./lib/scrub.js";
 import { foreignAgent } from "./lib/agent-scope.js";
 
@@ -1168,6 +1168,8 @@ export default class StrataEngine extends BasicCompactionEngine {
    */
   noteSessionSource(key, dir) {
     if (!key || key === DEFAULT_KEY) return;
+    // Claim the folder for this id now, before DSH can answer (sanitize collisions).
+    claimSourceFolder(key, dir);
     this.sourceNoted ??= new Set();
     if (this.sourceNoted.has(key)) return;
     this.sourceNoted.add(key);

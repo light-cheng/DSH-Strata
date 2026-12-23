@@ -165,7 +165,8 @@
     "confirmArchived": "确定要删除，请发送：/strata purge ended archived confirm",
     "keptArchived": "已保留：{sessions} 个 DSH 里已归档的会话。",
     "keptUnknown": "已保留：{sessions} 个读不到 DSH 归档状态的会话（这个 profile 没有会话归档功能，或还没准备好）。",
-    "includeArchived": "要连它们一起清理：/strata purge ended archived"
+    "includeArchived": "要连它们一起清理：/strata purge ended archived",
+    "incomplete": "有 {sessions} 个存档没删干净（有文件或文件夹删不掉），已原样保留，之后可以再清理。"
   },
   "purgeUsage": "用法：/strata purge [confirm] · /strata purge ended [confirm] · /strata purge ended archived [confirm]。没有删除任何东西。",
   "mode": {

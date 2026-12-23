@@ -127,7 +127,7 @@ test("source: written only after the session file is found under the configured 
   mkdirSync(ghost);
   const out = await recordSessionSource(w.ctx, "ghost", ghost);
   assert.equal(out.written, false, "no session file → no source");
-  assert.ok(!existsSync(join(ghost, SOURCE_FILE)));
+  assert.equal(readSource(ghost), null, "only the id claim is there: not followed");
 });
 
 test("source: sqlite backend (no jsonl location) → nothing recorded, follow-delete stays off", async () => {
