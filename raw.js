@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { writeFileAtomic } from "./lib/atomic.js";
 
 export const PRUNE_MARKER = "[... tool result middle pruned ...]";
 
@@ -141,30 +142,6 @@ export function verifiedIds(records) {
     if (record?.toolCallId && verifiedRaw(record).ok) ids.add(record.toolCallId);
   }
   return ids;
-}
-
-/**
- * Write `body` to `file` through a temp file: fsync, then rename. A failed
- * rename removes the temp file, so nothing is left behind (Windows can refuse
- * a rename while another process holds the target).
- */
-export function writeFileAtomic(file, body, mode = 0o600) {
-  const tmp = `${file}.tmp-${process.pid}-${Math.random().toString(16).slice(2, 10)}`;
-  try {
-    const fd = openSync(tmp, "w", mode);
-    try {
-      writeFileSync(fd, body);
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-    renameSync(tmp, file);
-  } catch (error) {
-    try {
-      unlinkSync(tmp);
-    } catch {}
-    throw error;
-  }
 }
 
 /** The meta record that goes next to a raw backup holding `bytes`. */
