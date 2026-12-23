@@ -13,7 +13,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
-const { recordSessionSource, followDeletedSessions, followNotice, formatDay, massBlocked, readSource, SOURCE_FILE, MISSING_FILE, RECHECK_MS, MASS_WAIT_MS, resetFollowState } = await import("../lib/follow.js");
+const { claimSourceFolder, recordSessionSource, followDeletedSessions, followNotice, formatDay, massBlocked, readSource, SOURCE_FILE, MISSING_FILE, RECHECK_MS, MASS_WAIT_MS, resetFollowState } = await import("../lib/follow.js");
+const { ownerState, purgeSessions } = await import("../lib/archive.js");
 
 const base = mkdtempSync(join(tmpdir(), "strata-follow-"));
 after(() => rmSync(base, { recursive: true, force: true }));
@@ -40,6 +41,8 @@ function world({ backend = "jsonl" } = {}) {
   const logs = [];
   const loaded = new Map();
   let statError = null;
+  let statHook = null;
+  let loadedThrows = false;
   const logPathOf = (id, cwd = "/work/proj") => join(sessionsRoot, projectKey(cwd), encodeSegment(id), "session.v3.jsonl");
   const findLog = (id) => {
     for (const project of readdirSync(sessionsRoot)) {
@@ -52,6 +55,10 @@ function world({ backend = "jsonl" } = {}) {
     config: { root: sessionsRoot },
     async stat(id) {
       if (statError) throw statError;
+      if (statHook) {
+        const out = await statHook(id);
+        if (out && "value" in out) return out.value;
+      }
       if (!existsSync(sessionsRoot)) return undefined;
       const path = findLog(id);
       if (!path) return undefined;
@@ -62,13 +69,15 @@ function world({ backend = "jsonl" } = {}) {
     logger: { info: (l) => logs.push(`info ${l}`), warn: (l) => logs.push(`warn ${l}`) },
     get(name) {
       if (name === "sessionPersistence") return persistence;
-      if (name === "sessions") return { get: (id) => loaded.get(id) };
+      if (name === "sessions") return { get: (id) => { if (loadedThrows) throw new Error("registry"); return loaded.get(id); } };
       return undefined;
     },
   };
   return {
     dir, sessionsRoot, archiveRoot, logs, loaded, persistence, ctx,
     failStat(error) { statError = error; },
+    hookStat(fn) { statHook = fn; },
+    throwLoaded(on) { loadedThrows = on; },
     /** A DSH session on disk plus its Strata archive (as a past process left it). */
     session(id, { cwd, owner = 999999 } = {}) {
       const log = logPathOf(id, cwd);
@@ -391,7 +400,7 @@ test("mass (rule 1): over the threshold the whole batch waits 7 days, then goes;
   r = await w.sweep(t0 + MASS_WAIT_MS);
   assert.equal(r.deleted, 4, "a full 7 days: the batch goes");
   assert.ok(gone.every((s) => !existsSync(s.archive)));
-  assert.equal(followNotice(w.archiveRoot), null, "all cleared: no notice");
+  assert.equal(followNotice(w.archiveRoot, { root: w.sessionsRoot }), null, "all cleared: no notice");
 });
 
 test("mass (rule 2): one session back within 7 days is cancelled alone; a later disappearance starts over", async () => {
@@ -425,7 +434,7 @@ test("mass (rule 3): time across bad looks is not counted; the delete date moves
   await w.sweep(t0);
   await w.sweep(t0 + DAY);
   assert.equal(timer(gone[0]).accrued, DAY);
-  const before = followNotice(w.archiveRoot, t0 + DAY);
+  const before = followNotice(w.archiveRoot, { root: w.sessionsRoot, now: t0 + DAY });
   const { renameSync } = await import("node:fs");
   const away = join(w.dir, "away");
   renameSync(w.sessionsRoot, away);
@@ -437,7 +446,7 @@ test("mass (rule 3): time across bad looks is not counted; the delete date moves
   let r = await w.sweep(t0 + 7 * DAY + 1);
   assert.equal(r.deleted, 0, "6 days with the folder away do not count: not due");
   assert.equal(timer(gone[0]).accrued, DAY, "nothing added across the bad looks");
-  const after = followNotice(w.archiveRoot, t0 + 7 * DAY + 1);
+  const after = followNotice(w.archiveRoot, { root: w.sessionsRoot, now: t0 + 7 * DAY + 1 });
   assert.equal(after.earliest - before.earliest, 6 * DAY + 1, "the date moved out by the paused time");
   r = await w.sweep(t0 + 13 * DAY);
   assert.equal(r.deleted, 0);
@@ -461,7 +470,9 @@ test("mass (rule 4): timers survive a restart; a broken timer starts over; a clo
   assert.equal(timer(gone[0]).accrued, 3 * DAY, "going back adds nothing");
   assert.equal(timer(gone[3]).accrued, 0, "a broken timer starts over");
   assert.equal(timer(gone[3]).mass, true, "and is still part of the mass batch");
-  const r = await w.sweep(t0 + 2 * DAY + 4 * DAY);
+  let r = await w.sweep(t0 + 6 * DAY);
+  assert.equal(r.deleted, 0, "the repeated day after the clock went back is not counted twice (3 + 3 = 6 days)");
+  r = await w.sweep(t0 + 7 * DAY);
   assert.equal(r.deleted, 3, "the persisted 3 days + 4 more = 7: those go");
   assert.ok(kept(gone[3]), "the restarted one waits its own 7 days");
 });
@@ -509,7 +520,7 @@ test("mass notice: log and /strata detail (zh/en) give the count, the earliest d
   for (const s of gone) assert.ok(warn.includes(s.key));
   assert.match(warn, /全部已结束会话/);
 
-  const notice = followNotice(w.archiveRoot);
+  const notice = followNotice(w.archiveRoot, { root: w.sessionsRoot });
   assert.equal(notice.count, 4);
   assert.deepEqual(notice.entries.map((e) => e.folder).sort(), gone.map((s) => s.key).sort());
 
@@ -518,7 +529,7 @@ test("mass notice: log and /strata detail (zh/en) give the count, the earliest d
   const { runCommand } = await import("../lib/command.js");
   process.env.STRATA_SHADOW_DIR = w.archiveRoot;
   try {
-    const engine = new Engine(fakeContext({}), {});
+    const engine = new Engine(fakeContext({ services: { sessionPersistence: w.persistence } }), {});
     const agent = fakeAgent(new FakeSession({ id: "detail-note", cwd: w.dir }));
     const detail = (language) => runCommand(engine.strataLayer, agent, "detail", { language }).text;
     let zh = detail("zh");
@@ -547,7 +558,7 @@ test("mass notice: log and /strata detail (zh/en) give the count, the earliest d
     mkdirSync(late.sessionDir, { recursive: true });
     writeFileSync(late.log, "{}\n");
     await w.sweep(t0 + 3 * DAY);
-    assert.equal(followNotice(w.archiveRoot), null);
+    assert.equal(followNotice(w.archiveRoot, { root: w.sessionsRoot }), null);
     assert.doesNotMatch(detail("en"), /files are gone/);
     assert.doesNotMatch(detail("zh"), /文件不见了/);
   } finally {
@@ -597,4 +608,390 @@ test("engine: saving an archive records the session's source once DSH has the fi
   } finally {
     delete process.env.STRATA_SHADOW_DIR;
   }
+});
+
+// ------------------------------------------------------------------ OCR round (#40 review): unsure → keep, and the look does not move timers
+
+const canChmod = process.platform !== "win32" && process.getuid?.() !== 0;
+
+test("ocr 1: a purge that cannot remove every file keeps source.json and missing.json, counts nothing, warns", { skip: !canChmod }, async () => {
+  resetFollowState();
+  const w = world();
+  await tracked(w, "sess-o1keep");
+  const s = await tracked(w, "sess-o1");
+  w.deleteSession(s);
+  await w.sweep(1_000);
+  chmodSync(s.archive, 0o500);
+  let r;
+  try {
+    r = await w.sweep(1_000 + RECHECK_MS);
+  } finally {
+    chmodSync(s.archive, 0o700);
+  }
+  assert.equal(r.deleted, 0, "not counted as deleted");
+  assert.ok(existsSync(join(s.archive, SOURCE_FILE)) && existsSync(join(s.archive, MISSING_FILE)), "tracking files kept for a retry");
+  assert.ok(w.logs.some((l) => l.startsWith("warn") && l.includes("sess-o1")), "a warning");
+  r = await w.sweep(1_000 + RECHECK_MS + HOUR);
+  assert.equal(r.deleted, 1, "the retry finishes it");
+
+  // purgeSessions reports it, so /strata purge ended can say so.
+  const d = join(w.archiveRoot, "o1-direct");
+  mkdirSync(d);
+  writeFileSync(join(d, "cut-1-0123abcd.txt"), "x");
+  writeFileSync(join(d, SOURCE_FILE), "{}");
+  chmodSync(d, 0o500);
+  let out;
+  try {
+    out = purgeSessions([{ dir: d, key: "o1-direct" }]);
+  } finally {
+    chmodSync(d, 0o700);
+  }
+  assert.equal(out.sessions, 0);
+  assert.equal(out.incomplete, 1);
+  assert.ok(existsSync(join(d, SOURCE_FILE)));
+});
+
+test("ocr 1: /strata purge ended says when an archive could not be fully removed", { skip: !canChmod }, async () => {
+  const { default: Engine } = await import("../index.js");
+  const { fakeContext, fakeAgent, FakeSession } = await import("./helpers/fake-dsh.mjs");
+  const { runCommand } = await import("../lib/command.js");
+  const w = world();
+  const d = join(w.archiveRoot, "o1-cmd");
+  mkdirSync(d);
+  writeFileSync(join(d, "cut-1-0123abcd.txt"), "x");
+  process.env.STRATA_SHADOW_DIR = w.archiveRoot;
+  chmodSync(d, 0o500);
+  try {
+    const engine = new Engine(fakeContext({ services: { workspaceRegistry: { archivedSessionIds: [] } } }), {});
+    const agent = fakeAgent(new FakeSession({ id: "o1-runner", cwd: w.dir }));
+    const text = runCommand(engine.strataLayer, agent, "purge ended confirm", { language: "en" }).text;
+    assert.match(text, /could not be fully removed/);
+    const zh = runCommand(engine.strataLayer, agent, "purge ended confirm", { language: "zh" }).text;
+    assert.match(zh, /没删干净/);
+  } finally {
+    chmodSync(d, 0o700);
+    delete process.env.STRATA_SHADOW_DIR;
+  }
+});
+
+test("ocr 2: the notice lists only valid, unconflicted, unused archives of the current root; no root → no advice", async () => {
+  resetFollowState();
+  const w = world();
+  const { gone } = await vanished(w, "sess-o2-", 4);
+  await w.sweep(1_000);
+  // Another root's mass timer in the same archive folder, a conflicted one, and one in use elsewhere.
+  writeFileSync(join(gone[1].archive, SOURCE_FILE), JSON.stringify({ v: 1, conflict: true }));
+  writeFileSync(join(gone[2].archive, "owner"), String(process.ppid));
+  const foreign = join(w.archiveRoot, "foreign");
+  mkdirSync(foreign);
+  writeFileSync(join(foreign, SOURCE_FILE), JSON.stringify({ v: 1, sessionId: "foreign", backend: "jsonl", root: join(w.dir, "elsewhere"), sessionDir: join(w.dir, "elsewhere", "p", "foreign"), dshHome: "x" }));
+  writeFileSync(join(foreign, MISSING_FILE), readFileSync(join(gone[0].archive, MISSING_FILE)));
+  const notice = followNotice(w.archiveRoot, { root: w.sessionsRoot });
+  assert.deepEqual(notice.entries.map((e) => e.folder).sort(), [gone[0].key, gone[3].key].sort());
+  assert.equal(followNotice(w.archiveRoot, {}), null, "no current root: no list, no advice");
+});
+
+test("ocr 3: the last check before deleting reads only the candidate folder", { skip: !canChmod }, async () => {
+  resetFollowState();
+  const w = world();
+  await tracked(w, "sess-o3keep");
+  const s = await tracked(w, "sess-o3");
+  const sibling = await tracked(w, "sess-o3sib");
+  w.deleteSession(s);
+  await w.sweep(1_000);
+  let calls = 0;
+  w.hookStat(async (id) => {
+    if (id === "sess-o3" && ++calls === 2) chmodSync(sibling.archive, 0o000);
+  });
+  let r;
+  try {
+    r = await w.sweep(1_000 + RECHECK_MS);
+  } finally {
+    chmodSync(sibling.archive, 0o700);
+    w.hookStat(null);
+  }
+  assert.equal(r.deleted, 1, "an unrelated unreadable folder does not matter to the last check");
+});
+
+test("ocr 4: a confirmed recovery cancels the timer even when another session's check fails", async () => {
+  resetFollowState();
+  const w = world();
+  for (let i = 0; i < 6; i++) await tracked(w, `sess-o4f${i}`);
+  const a = await tracked(w, "sess-o4");
+  const b = await tracked(w, "sess-o4b");
+  const saved = readFileSync(a.log);
+  w.deleteSession(a);
+  await w.sweep(1_000);
+  await w.sweep(1_000 + 23 * HOUR);
+  mkdirSync(a.sessionDir, { recursive: true });
+  writeFileSync(a.log, saved);
+  w.deleteSession(b);
+  w.hookStat(async (id) => { if (id === "sess-o4b") throw new Error("EIO"); });
+  const r = await w.sweep(1_000 + 24 * HOUR);
+  w.hookStat(null);
+  assert.equal(r.kept, "io-error");
+  assert.ok(!existsSync(join(a.archive, MISSING_FILE)), "a's timer is gone");
+  w.deleteSession(a);
+  await w.sweep(1_000 + 30 * HOUR);
+  await w.sweep(1_000 + 31.5 * HOUR);
+  assert.ok(kept(a), "a second absence of 1.5 h does not delete");
+});
+
+test("ocr 5: recording a source with the log on disk cancels an old timer, also when the source is unchanged", async () => {
+  resetFollowState();
+  const w = world();
+  await tracked(w, "sess-o5keep");
+  const a = await tracked(w, "sess-o5");
+  const saved = readFileSync(a.log);
+  w.deleteSession(a);
+  await w.sweep(1_000);
+  await w.sweep(1_000 + 23 * HOUR);
+  mkdirSync(a.sessionDir, { recursive: true });
+  writeFileSync(a.log, saved);
+  assert.equal((await recordSessionSource(w.ctx, a.id, a.archive)).reason, "unchanged");
+  assert.ok(!existsSync(join(a.archive, MISSING_FILE)));
+  w.deleteSession(a);
+  await w.sweep(1_000 + 25 * HOUR);
+  assert.ok(kept(a));
+});
+
+test("ocr 6: the same id under another root is a conflict, never an overwrite", async () => {
+  resetFollowState();
+  const a = world();
+  const s = await tracked(a, "sess-o6");
+  const b = world();
+  const sb = b.session("sess-o6");
+  const out = await recordSessionSource(b.ctx, "sess-o6", s.archive);
+  assert.equal(out.reason, "conflict");
+  assert.equal(readSource(s.archive), null, "no longer followed");
+  b.deleteSession(sb);
+  await followDeletedSessions(b.ctx, a.archiveRoot, { now: 1_000 });
+  await followDeletedSessions(b.ctx, a.archiveRoot, { now: 1_000 + 2 * RECHECK_MS });
+  assert.ok(kept(s), "root A's session is still on disk: its archive stays");
+});
+
+test("ocr 7: an archive root or folder that cannot be listed makes the look invalid", { skip: !canChmod }, async () => {
+  resetFollowState();
+  const w = world();
+  await tracked(w, "sess-o7keep");
+  const other = await tracked(w, "sess-o7other");
+  const a = await tracked(w, "sess-o7");
+  w.deleteSession(a);
+  await w.sweep(1_000);
+  chmodSync(other.archive, 0o000);
+  let r;
+  try {
+    r = await w.sweep(1_000 + 20 * HOUR);
+  } finally {
+    chmodSync(other.archive, 0o700);
+  }
+  assert.ok(r.kept, "an unreadable folder: invalid");
+  chmodSync(w.archiveRoot, 0o300);
+  try {
+    r = await w.sweep(1_000 + 22 * HOUR);
+  } finally {
+    chmodSync(w.archiveRoot, 0o700);
+  }
+  assert.ok(r.kept, "an unlistable archive root: invalid");
+  r = await w.sweep(1_000 + 25 * HOUR);
+  assert.equal(r.deleted, 0, "the span across those looks is not counted");
+  assert.equal(timer(a).accrued, 0);
+});
+
+test("ocr 8: a loaded-session lookup that throws makes the look invalid", async () => {
+  resetFollowState();
+  const w = world();
+  await tracked(w, "sess-o8keep");
+  const a = await tracked(w, "sess-o8");
+  w.deleteSession(a);
+  await w.sweep(1_000);
+  w.throwLoaded(true);
+  const r = await w.sweep(1_000 + 25 * HOUR);
+  w.throwLoaded(false);
+  assert.equal(r.kept, "io-error");
+  assert.ok(kept(a));
+});
+
+test("ocr 9: what changes during the last stat is caught before deleting (files back, owner taken)", async () => {
+  resetFollowState();
+  const w = world();
+  for (let i = 0; i < 12; i++) await tracked(w, `sess-o9keep${i}`);
+  const a = await tracked(w, "sess-o9");
+  const b = await tracked(w, "sess-o9b");
+  const savedA = readFileSync(a.log);
+  w.deleteSession(a);
+  w.deleteSession(b);
+  await w.sweep(1_000);
+  const calls = new Map();
+  w.hookStat(async (id) => {
+    const n = (calls.get(id) || 0) + 1;
+    calls.set(id, n);
+    if (n !== 2) return undefined;
+    if (id === "sess-o9") { mkdirSync(a.sessionDir, { recursive: true }); writeFileSync(a.log, savedA); return { value: undefined }; }
+    if (id === "sess-o9b") { writeFileSync(join(b.archive, "owner"), String(process.ppid)); return { value: undefined }; }
+  });
+  const r = await w.sweep(1_000 + 25 * HOUR);
+  w.hookStat(null);
+  assert.equal(r.deleted, 0);
+  assert.ok(kept(a), "files came back during the last stat");
+  assert.ok(kept(b), "another DSH took the archive during the last stat");
+});
+
+test("ocr 10: a clock going back and forth never counts a span twice; a failed look during it still pauses", async () => {
+  resetFollowState();
+  const w = world();
+  await tracked(w, "sess-o10keep");
+  const a = await tracked(w, "sess-o10");
+  w.deleteSession(a);
+  await w.sweep(1_000);
+  await w.sweep(1_000 + 23 * HOUR);
+  await w.sweep(1_000 + 21 * HOUR);
+  await w.sweep(1_000 + 23 * HOUR);
+  assert.ok(kept(a), "real absence 23 h");
+  assert.equal(timer(a).accrued, 23 * HOUR);
+  // A failed look with an earlier clock than the last good look still breaks the span.
+  w.failStat(new Error("EIO"));
+  await w.sweep(1_000 + 22 * HOUR);
+  w.failStat(null);
+  await w.sweep(1_000 + 26 * HOUR);
+  assert.ok(kept(a), "the span across the failed look is not counted");
+  assert.equal(timer(a).accrued, 23 * HOUR);
+});
+
+test("ocr 11: a timer that just turned mass is not deleted in that look; it is in the notice; the next good look may delete", async () => {
+  resetFollowState();
+  const w = world();
+  const { gone } = await vanished(w, "sess-o11-", 1, 20);
+  const others = [];
+  for (let i = 0; i < 3; i++) others.push(await tracked(w, `sess-o11x${i}`));
+  await w.sweep(1_000);
+  for (const s of others) w.deleteSession(s);
+  const logs = w.logs.length;
+  let r = await w.sweep(1_000 + 8 * DAY);
+  assert.equal(r.deleted, 0, "the old timer has 8 days but just turned mass");
+  assert.ok(kept(gone[0]));
+  const warn = w.logs.slice(logs).find((l) => l.startsWith("warn"));
+  assert.ok(warn && warn.includes(gone[0].key), "the warning includes it");
+  r = await w.sweep(1_000 + 8 * DAY + HOUR);
+  assert.ok(!existsSync(gone[0].archive), "the next good look deletes it (7 days counted)");
+});
+
+test("ocr 12: a folder is claimed when first used; a different id there is a conflict before any DSH lookup", async () => {
+  resetFollowState();
+  const w = world();
+  // xy uses the folder first, before DSH has its log.
+  const dir = join(w.archiveRoot, "xy");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "cut-1-0123abcd.txt"), "xy text");
+  claimSourceFolder("xy", dir);
+  const s = w.session("x.y");
+  const out = await recordSessionSource(w.ctx, "x.y", dir);
+  assert.equal(out.reason, "conflict");
+  assert.equal(readSource(dir), null);
+  // The other order: x.y recorded, then xy's first save claims synchronously, with DSH never answering.
+  const w2 = world();
+  const s2 = await tracked(w2, "a.b");
+  w2.hookStat(() => new Promise(() => {}));
+  claimSourceFolder("ab", s2.archive);
+  assert.equal(readSource(s2.archive), null, "conflict right away");
+  w2.hookStat(null);
+  w2.deleteSession(s2);
+  await w2.sweep(1_000);
+  await w2.sweep(1_000 + 2 * RECHECK_MS);
+  assert.ok(kept(s2));
+});
+
+test("ocr 13: a failed last check discards this look's time; a look one minute later does not delete", async () => {
+  resetFollowState();
+  const w = world();
+  await tracked(w, "sess-o13keep");
+  const a = await tracked(w, "sess-o13");
+  w.deleteSession(a);
+  await w.sweep(1_000);
+  let n = 0;
+  w.hookStat(async (id) => { if (id === "sess-o13" && ++n === 2) throw new Error("EIO"); });
+  const r = await w.sweep(1_000 + 25 * HOUR);
+  w.hookStat(null);
+  assert.equal(r.kept, "io-error");
+  assert.equal(timer(a).accrued, 0, "nothing committed");
+  await w.sweep(1_000 + 25 * HOUR + 60_000);
+  assert.ok(kept(a));
+});
+
+test("ocr 14: a timer that cannot be removed on recovery is cancelled for good", { skip: !canChmod }, async () => {
+  resetFollowState();
+  const w = world();
+  await tracked(w, "sess-o14keep");
+  const a = await tracked(w, "sess-o14");
+  const saved = readFileSync(a.log);
+  w.deleteSession(a);
+  await w.sweep(1_000);
+  await w.sweep(1_000 + 23 * HOUR);
+  mkdirSync(a.sessionDir, { recursive: true });
+  writeFileSync(a.log, saved);
+  chmodSync(a.archive, 0o500);
+  try {
+    await w.sweep(1_000 + 23.5 * HOUR);
+  } finally {
+    chmodSync(a.archive, 0o700);
+  }
+  assert.ok(existsSync(join(a.archive, MISSING_FILE)), "the stale file is still there");
+  w.deleteSession(a);
+  await w.sweep(1_000 + 24 * HOUR);
+  await w.sweep(1_000 + 25.5 * HOUR);
+  assert.ok(kept(a), "the old 23 h are not reused");
+  assert.ok(timer(a).accrued < RECHECK_MS);
+});
+
+test("ocr 15: a malformed timer starts over on the 7-day clock, never 24 h", async () => {
+  resetFollowState();
+  const w = world();
+  await tracked(w, "sess-o15keep");
+  const a = await tracked(w, "sess-o15");
+  const b = await tracked(w, "sess-o15b");
+  w.deleteSession(a);
+  w.deleteSession(b);
+  await w.sweep(1_000);
+  const t = timer(a);
+  writeFileSync(join(a.archive, MISSING_FILE), JSON.stringify({ ...t, mass: "yes" }));
+  writeFileSync(join(b.archive, MISSING_FILE), JSON.stringify({ ...timer(b), accrued: 30 * DAY }));
+  await w.sweep(1_000 + HOUR);
+  for (const s of [a, b]) {
+    assert.equal(timer(s).mass, true, "conservative: 7 days");
+    assert.equal(timer(s).accrued, 0);
+  }
+  const r = await w.sweep(1_000 + HOUR + 2 * RECHECK_MS);
+  assert.equal(r.deleted, 0);
+});
+
+test("ocr 16: ownerState tells free, here, elsewhere and uncertain; uncertain owners are never deleted", async () => {
+  const w = world();
+  const d = join(w.archiveRoot, "own");
+  mkdirSync(d);
+  assert.equal(ownerState(d), "free", "no owner file");
+  writeFileSync(join(d, "owner"), "999999");
+  assert.equal(ownerState(d), "free", "a pid that is gone");
+  writeFileSync(join(d, "owner"), String(process.pid));
+  assert.equal(ownerState(d), "here");
+  writeFileSync(join(d, "owner"), String(process.ppid));
+  assert.equal(ownerState(d), "elsewhere");
+  for (const junk of ["", "  ", "abc", "-4", "1.5"]) {
+    writeFileSync(join(d, "owner"), junk);
+    assert.equal(ownerState(d), "uncertain", JSON.stringify(junk));
+  }
+  if (canChmod) {
+    writeFileSync(join(d, "owner"), "999999");
+    chmodSync(join(d, "owner"), 0o000);
+    assert.equal(ownerState(d), "uncertain", "unreadable");
+    chmodSync(join(d, "owner"), 0o600);
+  }
+
+  resetFollowState();
+  await tracked(w, "sess-o16keep");
+  const a = await tracked(w, "sess-o16");
+  w.deleteSession(a);
+  writeFileSync(join(a.archive, "owner"), "garbage");
+  await w.sweep(1_000);
+  await w.sweep(1_000 + 2 * RECHECK_MS);
+  assert.ok(kept(a));
 });
