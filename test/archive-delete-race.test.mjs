@@ -331,7 +331,8 @@ test("200 cleanups against a process that opens the session at the same moment",
 
 test("cleanups in a loop against two writers: everything written is there at the end", { timeout: 120_000 }, async () => {
   const w = world();
-  const writers = [run("write", w.root, KEY, 400, 1), run("write", w.root, KEY, 400, 1)];
+  const enough = `${w.gate}-enough`;
+  const writers = [0, 1].map(() => run("write", w.root, KEY, 400, 1, "", enough));
   let done = 0;
   for (const writer of writers) writer.got("landed").then(() => { done += 1; }, () => { done += 1; });
   let tries = 0;
@@ -341,11 +342,13 @@ test("cleanups in a loop against two writers: everything written is there at the
       if (existsSync(w.dir)) A.purgeSessions([{ dir: w.dir, key: KEY }]);
       tries += 1;
     }
+    if (tries > 100 && !existsSync(enough)) writeFileSync(enough, "");
     await new Promise((resolve) => setImmediate(resolve));
   }
   const ids = [...await writers[0].got("landed"), ...await writers[1].got("landed")];
   assert.ok(tries > 100, `${tries} cleanups`);
-  assert.equal(ids.length, 800, `every write landed: ${JSON.stringify(writers.flatMap((writer) => writer.messages.filter((m) => m.failed)).slice(0, 3))}`);
+  assert.ok(ids.length >= 800, `${ids.length} writes`);
+  assert.deepEqual(writers.flatMap((writer) => writer.messages.filter((m) => m.failed)), [], "every write landed");
   assertWritten(w.dir, ids);
   assert.deepEqual(asides(w.root), []);
 });

@@ -1,12 +1,13 @@
 // Writer processes for atomic-owner.test.mjs and atomic-index.test.mjs.
 // argv: role, session folder, session key. Sends "go" once it is writing.
 import "../../helpers/isolated-home.mjs";
-import { unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import fs, { unlinkSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { dirname, join } from "node:path";
 
 const [role, dir, key] = process.argv.slice(2);
 // Never outlive the test run.
-setTimeout(() => process.exit(3), 60_000).unref();
+setTimeout(() => process.exit(3), 120_000).unref();
 process.on("disconnect", () => process.exit(0));
 
 /** Loop in slices, so messages and the timers above still run. */
@@ -48,7 +49,22 @@ if (role === "owner-engine") {
   process.send("done", () => process.exit(0));
 } else if (role === "cards-steady") {
   // Distinct cards one after another until told to stop, then report how many and exit (card-index-aside.test.mjs).
+  // The index is slow to read, as on a busy disk: the folder can go before the read and be back after it.
   const { recordCard } = await import("../../../lib/archive.js");
+  const { pause } = await import("../../../lib/atomic.js");
+  const open = fs.openSync;
+  fs.openSync = (path, ...rest) => {
+    if (path !== join(dir, "cards.json")) return open(path, ...rest);
+    pause(2);
+    try {
+      return open(path, ...rest);
+    } finally {
+      pause(2);
+    }
+  };
+  // Nobody pulls the plug here, and waiting for a shared disk takes most of the time.
+  fs.fsyncSync = () => {};
+  syncBuiltinESMExports();
   let stop = false;
   let i = 0;
   process.once("message", () => (stop = true));
@@ -65,6 +81,31 @@ if (role === "owner-engine") {
   recordCard(dir, `cut-${key}-last`, { seqs: [1], toolCallIds: [] });
   process.send("go");
   process.once("message", () => process.exit(0));
+} else if (role === "cards-exit") {
+  // One card held after a busy lock, then exit when told. What stands in the way
+  // (the lock; or, with a path given, the folder being there) goes when the
+  // product looks why its first write at exit failed (card-index-aside.test.mjs).
+  const { recordCard } = await import("../../../lib/archive.js");
+  const aside = process.argv[5];
+  recordCard(dir, `cut-${key}-last`, { seqs: [1], toolCallIds: [] });
+  process.send("go");
+  process.once("message", () => {
+    const [look, at, clear] = aside
+      ? ["readdirSync", dirname(dir), () => fs.renameSync(aside, dir)]
+      : ["existsSync", dir, () => fs.unlinkSync(join(dir, "cards.json.lock"))];
+    const real = fs[look];
+    fs[look] = (path, ...rest) => {
+      const seen = real(path, ...rest);
+      if (path === at) {
+        fs[look] = real;
+        syncBuiltinESMExports();
+        clear();
+      }
+      return seen;
+    };
+    syncBuiltinESMExports();
+    process.exit(0);
+  });
 } else if (role === "cards-lock-hold") {
   // Holds the card index lock as a live process would, until killed.
   writeFileSync(join(dir, "cards.json.lock"), `${process.pid} held-by-test\n`, { flag: "wx", mode: 0o600 });

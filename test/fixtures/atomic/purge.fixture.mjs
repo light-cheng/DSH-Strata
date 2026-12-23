@@ -1,7 +1,9 @@
 // Processes for archive-delete-race.test.mjs.
 //   purge <root> <key> <gate> [stops]  one purgeSessions of that session; waits at each named stop
 //   rotate <root> <key> <gate> [stops] one size-cap rotation that would delete that session's originals
-//   write <root> <key> <count>         a DSH engine that has the session open and writes to it
+//   write <root> <key> <count> [pause] [exit] [until]
+//                                      a DSH engine that has the session open and writes to it: that
+//                                      many times, and on until the file `until` is there
 //   open-many <root> <key> <count>     opens session `<key>-<i>` as soon as `.go-<i>` is there
 //   recover <root>                     puts back what a killed cleanup left
 // A stop sends its name and waits, synchronously like the delete itself, for
@@ -60,7 +62,7 @@ if (role === "purge" || role === "rotate") {
   const session = { id: key, snapshotEvents: () => [] };
   const landed = [];
   const count = Number(rest[0]);
-  for (let i = 0; i < count; i += 1) {
+  for (let i = 0; i < count || (rest[3] && !existsSync(rest[3])); i += 1) {
     const id = `call-${process.pid}-${i}`;
     const record = engine.captureOne(session, { type: "tool/result", data: { turn: 1, message: { toolCallId: id, content: [{ type: "text", text: `output ${id}` }] } } });
     if (record?.ok) landed.push(id);

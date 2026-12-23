@@ -14,8 +14,8 @@ const base = mkdtempSync(join(tmpdir(), "strata-cardaside-"));
 after(() => rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 const A = await import("../lib/archive.js");
-const { deleteFiles, deleteFolder } = await import("../lib/aside.js");
-const { withLock } = await import("../lib/atomic.js");
+const { deleteFolder } = await import("../lib/aside.js");
+const { pause, withLock } = await import("../lib/atomic.js");
 const { ownerState } = await import("../lib/owner.js");
 const child = fileURLToPath(new URL("./fixtures/atomic/child.fixture.mjs", import.meta.url));
 
@@ -50,7 +50,7 @@ async function withFs(patch, fn) {
   }
 }
 
-test("two processes write cards while the folder is taken aside and put back all the time: none is lost", { timeout: 60_000 }, async (t) => {
+test("two processes write cards while the folder is taken aside and put back all the time: none is lost", { timeout: 120_000 }, async (t) => {
   const { root, dir } = world();
   const writers = ["a", "b"].map((key) => {
     const proc = fork(child, ["cards-steady", dir, key], { stdio: "ignore" });
@@ -61,22 +61,38 @@ test("two processes write cards while the folder is taken aside and put back all
     return { key, proc, next, gone: new Promise((resolve) => proc.once("exit", resolve)), ready: next() };
   });
   await Promise.all(writers.map((writer) => writer.ready));
+  // Put back once a writer has made a new folder with an index (merged), or at
+  // once (whole): as many rounds as it takes for enough of both, however slow
+  // the writers are. The time limits only end a test that has gone wrong.
   let merged = 0;
+  let whole = 0;
   let rounds = 0;
   const start = Date.now();
-  // Three seconds, or longer on a busy computer.
-  while (Date.now() - start < 3_000 || (merged < 25 && Date.now() - start < 30_000)) {
-    rounds += 1;
-    // Aside until a writer has made a new folder, or only for a moment.
-    // (Going by `owner`, no cleanup would touch it: the writers have it open.)
-    deleteFiles(dir, [{ name: "cut-1-0123abcd.txt", size: 0, mtimeMs: 0 }], { inUse: () => false, unlink: () => {
-      for (const until = Date.now() + (rounds % 3 ? 15 : 0); Date.now() < until && !existsSync(join(dir, "cards.json")););
-      merged += Number(existsSync(join(dir, "cards.json")));
-      throw new Error("stays");
-    } });
-    A.recoverAside(root);
-    await sleep(rounds % 5);
-  }
+  // As in the writers: no waiting for the disk.
+  await withFs({ fsyncSync: () => () => {} }, async () => {
+    while ((merged < 25 || whole < 50) && Date.now() - start < 90_000) {
+      rounds += 1;
+      // Moved as a cleanup does it, but in every round: a cleanup itself leaves a
+      // folder alone, or puts it straight back, when a writer has just changed it.
+      // For a moment only: just when a writer has the lock and goes on to read the index, if one does soon.
+      const brief = rounds % 3 !== 0;
+      if (brief) for (const until = Date.now() + 50; !existsSync(lockOf(dir)) && Date.now() < until;);
+      try {
+        renameSync(dir, join(root, `.purge-${DEAD}-${rounds}-0123abcd.s`));
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+        await sleep(1);
+        continue;
+      }
+      const fresh = () => existsSync(join(dir, "cards.json"));
+      if (!brief) for (const until = Date.now() + 2_000; !fresh() && Date.now() < until;) pause(1);
+      if (fresh()) merged += 1;
+      else whole += 1;
+      if (brief) pause(1);
+      A.recoverAside(root);
+      await sleep(rounds % 5);
+    }
+  });
   const done = writers.map((writer) => writer.next());
   for (const { proc } of writers) proc.send("stop");
   const counts = await Promise.all(done);
@@ -89,7 +105,8 @@ test("two processes write cards while the folder is taken aside and put back all
   assert.deepEqual(asides(root), []);
   assert.equal(existsSync(lockOf(dir)), false);
   assert.ok(merged >= 25, `folders merged: ${merged} of ${rounds}`);
-  t.diagnostic(`${counts} cards, ${rounds} rounds, ${merged} merged`);
+  assert.ok(whole >= 50, `folders put back whole: ${whole} of ${rounds}`);
+  t.diagnostic(`${counts} cards, ${rounds} rounds, ${merged} merged, ${whole} whole, ${Date.now() - start} ms`);
 });
 
 test("merging: the entries of both, the ones there win; a cleanup does not claim the session", () => {
@@ -149,7 +166,7 @@ test("a lock whose folder went aside while it was held is let go once the folder
   withLock(join(dir, "cards.json"), () => renameSync(dir, aside));
   renameSync(aside, dir);
   assert.ok(existsSync(lockOf(dir)));
-  await sleep(150);
+  for (const until = Date.now() + 10_000; existsSync(lockOf(dir)) && Date.now() < until;) await sleep(5);
   assert.equal(existsSync(lockOf(dir)), false);
 });
 
@@ -166,17 +183,15 @@ test("a process that exits while the folder is aside or the lock is busy still w
   for (const busy of [false, true]) {
     const { dir, aside } = world();
     writeFileSync(lockOf(dir), `${process.pid} someone\n`);
-    const proc = fork(child, ["cards-last", dir, "k"], { stdio: "ignore" });
+    const proc = fork(child, ["cards-exit", dir, "k", busy ? "" : aside], { stdio: "ignore" });
     await new Promise((resolve) => proc.once("message", resolve));
     if (!busy) {
-      unlinkSync(lockOf(dir));
       renameSync(dir, aside);
+      unlinkSync(lockOf(aside));
     }
     const gone = new Promise((resolve) => proc.once("exit", resolve));
+    // It frees the lock, or puts the folder back, once its first try at exit has failed.
     proc.send("exit");
-    await sleep(400);
-    if (busy) unlinkSync(lockOf(dir));
-    else renameSync(aside, dir);
     await gone;
     assert.deepEqual(Object.keys(cards(dir)), ["cut-k-last"]);
   }
