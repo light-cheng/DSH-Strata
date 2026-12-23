@@ -139,14 +139,15 @@ DSH's plugin page for Strata Context has a **Strata settings** section (Web / De
 | Automatic folds | on | Strata digests the oldest work itself when reminders go unanswered |
 | Remind the model to fold | on | `STRATA_NUDGE=off` also turns it off |
 | Archive location | `<DSH_HOME>/strata` | Applies to new sessions; open sessions keep their folder |
-| Archive size warning | 1024 MB | Above it the log and `/strata detail` warn; the warning deletes nothing (rotation at `STRATA_SHADOW_MAX_MB` is separate) |
-| Keep archives of ended sessions | 0 days (never delete) | Above 0, archives of sessions unused for that many days are deleted automatically |
+| Archive size warning | 1024 MB | Above it the log and `/strata detail` warn; the warning deletes nothing |
+| Archive size cap | 0 (no cap) | Above 0, when all archives together pass it, the oldest full-text files of ended sessions are deleted; the current session, sessions archived in DSH and fold records are kept. `STRATA_SHADOW_MAX_MB` wins |
+| Keep archives of ended sessions | 0 days (never delete) | Above 0, archives of sessions unused for that many days are deleted automatically; sessions archived in DSH are always kept |
 
 **Restore defaults** clears every value on the page. The values are stored in the profile's `cordis.patch.yml` under the `strata-gate` id, so headless and TUI profiles can set them there too (for example `mode: quality`). Internal knobs (cache price ratio, upgrade factor, minimum batch, L1 limits) stay environment-only.
 
 **Small windows.** DSH's official summary (L∞) fires at min(0.8 × window, window − maxTokens − 65536). Below about 204K that line falls under the preset lines, so Strata would never fold first. Strata then lowers the automatic-fold and force lines to 5 points below it (the target is unchanged, custom values too); `/strata detail` shows, for example, `Official summary line ~118.1K (59%); lines lowered to 54% for this window`. 1M windows are unaffected.
 
-Read-only figures live in `/strata detail`: mode and where it came from, window and its source (provider or the 1M fallback), this session's and all sessions' archive size, archive folder, and the official-summary line. `/strata purge ended` deletes the archives of ended sessions (not this one, not sessions open in this process or written by another running DSH) after a confirm step: `/strata purge ended confirm`.
+Read-only figures live in `/strata detail`: mode and where it came from, window and its source (provider or the 1M fallback), this session's and all sessions' archive size, archive folder, and the official-summary line. `/strata purge ended` deletes the archives of ended sessions (not this one, not sessions open in this process or written by another running DSH, and not sessions archived in DSH) after a confirm step: `/strata purge ended confirm`. To include archived sessions, send `/strata purge ended archived`, then `/strata purge ended archived confirm`. Where DSH's archive state cannot be read (profiles without session archiving, such as the TUI), plain `purge ended` and automatic cleanup keep every archive.
 
 ## Configuration
 
@@ -180,7 +181,7 @@ Nothing needs to be configured; the defaults are tuned for a 1M-token window. Be
 | `STRATA_SHADOW_DIR` | `<DSH_HOME>/strata` | Archive root (settings page: archive location) |
 | `STRATA_ARCHIVE_MAX_MB` | 1024 | Warn when all archives together exceed this; `0` never warns; the warning deletes nothing |
 | `STRATA_ARCHIVE_KEEP_DAYS` | 0 | Delete archives of ended sessions unused for this many days; `0` never deletes |
-| `STRATA_SHADOW_MAX_MB` | 128 | Archive cap. Above it the oldest full-text files of ended sessions are deleted; the current session, sessions open in another running DSH, and every session's fold records and card list are kept. If only those are left, writing goes on over the cap with a warning |
+| `STRATA_SHADOW_MAX_MB` | unset (no cap) | Archive cap; wins over the settings page's size cap (`STRATA_SHADOW_MAX_BYTES` wins over both). Above it the oldest full-text files of ended sessions are deleted; the current session, sessions open in another running DSH, sessions archived in DSH, and every session's fold records and card list are kept. If only those are left, writing goes on over the cap with a warning. Up to 0.5.5 the cap was 128 MB by default |
 | `STRATA_IGNORE_CONFLICTS` | unset | `1` skips the takeover check (not recommended) |
 
 The engine row's compaction thresholds (`thresholdRatio` 0.8, `headroomTokens` 65536, `retainTokens` 8192) can be overridden in the profile's `cordis.patch.yml` under the `compaction-strata` id.
@@ -211,7 +212,7 @@ npm run check
 
 ## Privacy and data
 
-- Originals are written to `<DSH_HOME>/strata/<session>/` (default `~/.dsh/strata/`), directories `0700`, files `0600`, 128 MB in total by default.
+- Originals are written to `<DSH_HOME>/strata/<session>/` (default `~/.dsh/strata/`), directories `0700`, files `0600`. Nothing is deleted for size unless you set a cap; above 1 GB in total the log and `/strata detail` warn.
 - Everything stays on this machine. Strata makes no network requests and no extra model calls of its own; folds are written by the session's own model as ordinary tool calls.
 - The dock reads `GET /dsh-strata/gui/status?session=…` on DSH's own Web server, behind the same access check as every DSH route. It returns token counts, event kinds and the dock's plain text only, never message text or archive paths. The one exception is the settings-reset notice (see Troubleshooting), which names the profile's `cordis.patch.yml.bak-*` file.
 - The settings-reset check keeps `<DSH_HOME>/strata/.state/settings-<profile>.json`: the names of the settings-page fields you changed (no values), when that was recorded, and the backup file's path and time once a reset is seen.
