@@ -9,7 +9,8 @@
     "searchExample": "/strata search build error",
     "purge": "Delete this session's archive files (asks for confirmation)",
     "help": "This help",
-    "purgeEnded": "Delete the archives of ended sessions (asks to confirm)"
+    "purgeEnded": "Delete the archives of ended sessions (asks to confirm)",
+    "purgeEndedArchived": "Also delete the archives of ended sessions archived in DSH (asks to confirm separately)"
   },
   "purge": {
     "warning": "/strata purge deletes ALL local archive files of THIS session. It cannot be undone: folds and cards already in the conversation stay, but their originals can no longer be restored from the archive (the DSH session log still has the original events).",
@@ -152,10 +153,15 @@
     "reset": "Notice: settings may have been reset"
   },
   "purgeEnded": {
-    "warning": "/strata purge ended deletes the local archives of ended sessions: {sessions} session(s), {mb} MB (not this session, sessions open in this process, or sessions another running DSH is writing). This cannot be undone: if you reopen those sessions, their folds and cards can no longer be restored from the archive (DSH's session log still holds the original events).",
+    "warning": "/strata purge ended deletes the local archives of ended sessions: {sessions} session(s), {mb} MB (not this session, sessions open in this process, sessions another running DSH is writing, or sessions archived in DSH). This cannot be undone: if you reopen those sessions, their folds and cards can no longer be restored from the archive (DSH's session log still holds the original events).",
     "confirm": "To delete them, send: /strata purge ended confirm",
     "done": "Deleted the archives of {sessions} ended session(s): {files} files, {mb} MB.",
-    "none": "No archives of ended sessions to delete."
+    "none": "No archives of ended sessions to delete.",
+    "warningArchived": "/strata purge ended archived deletes the local archives of ended sessions INCLUDING the ones archived in DSH: {sessions} session(s), {mb} MB, {archived} of them archived or of unknown archive state. This cannot be undone: if you unarchive or reopen those sessions, their folds and cards can no longer be restored from the archive (DSH's session log still holds the original events).",
+    "confirmArchived": "To delete them, send: /strata purge ended archived confirm",
+    "keptArchived": "Kept: {sessions} archived session(s) in DSH.",
+    "keptUnknown": "Kept: {sessions} session(s) whose DSH archive state could not be read (this profile has no session archive, or it is not ready yet).",
+    "includeArchived": "To delete those too: /strata purge ended archived"
   },
   "mode": {
     "cost": "Cost first",

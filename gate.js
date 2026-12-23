@@ -6,6 +6,7 @@ import { pageConfig, setPageConfig, readSettings } from "./lib/settings.js";
 import { checkSettingsReset, profileDirOf } from "./lib/reset.js";
 import { profileName } from "./lib/state.js";
 import { archiveRootFor, archiveTotals, endedArchives, purgeSessions } from "./lib/archive.js";
+import { readArchiveState, splitByArchiveState } from "./lib/retention.js";
 import { createDiagnosisService, DIAGNOSIS_SERVICE, noteConfigConflicts } from "./lib/diagnosis.js";
 import { ARCHIVE_SERVICE, createArchiveService } from "./lib/archive-service.js";
 import { setFamilySource, strataFamily } from "./lib/strata-family.js";
@@ -259,16 +260,21 @@ const DAY = 24 * 60 * 60 * 1000;
 const UPKEEP_MS = 6 * 60 * 60 * 1000;
 
 /**
- * Archive upkeep: warn above the size cap (never deletes for it), and with
- * archiveKeepDays > 0 (off by default) delete archives of ended sessions
- * untouched for that many days.
+ * Archive upkeep: warn above the size warning line (never deletes for it), and
+ * with archiveKeepDays > 0 (off by default) delete archives of ended sessions
+ * untouched for that many days. Sessions archived in DSH are kept; `ctx` is
+ * where DSH's archive state is read (lib/retention.js), and without it, or
+ * when the state cannot be read, nothing is deleted.
  */
-export function archiveUpkeep(settings = readSettings(), logger = undefined, now = Date.now()) {
+export function archiveUpkeep(settings = readSettings(), logger = undefined, now = Date.now(), ctx = undefined) {
   const root = archiveRootFor(settings);
-  const result = { root, removed: null, totals: null, overCap: false };
+  const result = { root, removed: null, totals: null, overCap: false, kept: { archived: 0, unknown: 0 } };
   if (settings.archiveKeepDays > 0) {
     // Upkeep cannot see which sessions this process has open: keep every one it owns.
-    const rows = endedArchives(root, { olderThanMs: settings.archiveKeepDays * DAY, now, keepOwnedHere: true });
+    const ended = endedArchives(root, { olderThanMs: settings.archiveKeepDays * DAY, now, keepOwnedHere: true });
+    const { removable: rows, archived, unknown } = splitByArchiveState(ended, readArchiveState(ctx));
+    result.kept = { archived: archived.length, unknown: unknown.length };
+    if (unknown.length) logger?.info?.(`strata: 读不到 DSH 的会话归档状态，${unknown.length} 个超过 ${settings.archiveKeepDays} 天未使用的会话存档这次全部保留。`);
     if (rows.length) {
       result.removed = purgeSessions(rows);
       logger?.info?.(`strata: 已删除 ${result.removed.sessions} 个超过 ${settings.archiveKeepDays} 天未使用的会话存档（${(result.removed.bytes / 1048576).toFixed(1)} MB）。`);
@@ -312,7 +318,7 @@ export default class StrataGate {
       if (Date.now() - lastUpkeep < UPKEEP_MS) return;
       lastUpkeep = Date.now();
       try {
-        archiveUpkeep(readSettings(), ctx.logger);
+        archiveUpkeep(readSettings(), ctx.logger, Date.now(), ctx);
       } catch {}
     };
     const timer = setTimeout(upkeep, 30_000);

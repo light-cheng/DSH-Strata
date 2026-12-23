@@ -17,6 +17,7 @@ import { isCancellation, markBusy, recordActivityError, recordActivityRejection,
 import { estimateFold, isRejection, kTokens, landingGate, StrataRejection } from "./lib/economics.js";
 import { archiveRootFor, recordCard, slashPath } from "./lib/archive.js";
 import { readSettings } from "./lib/settings.js";
+import { readArchiveState } from "./lib/retention.js";
 import { scheduleScrub } from "./lib/scrub.js";
 import { foreignAgent } from "./lib/agent-scope.js";
 
@@ -1120,15 +1121,21 @@ export default class StrataEngine extends BasicCompactionEngine {
     writeFileSync(join(dir, "owner"), String(process.pid), { mode: 0o600 });
     const body = shadowFileBody(warnKey, shadowBody(messages));
     const incoming = Buffer.byteLength(body);
-    const cap = shadowMaxBytes();
-    const rotation = rotateShadow({
-      dir: shadow,
-      incomingBytes: incoming,
-      protectPath: file,
-      protectPaths,
-      sessionKey: warnKey,
-      cap,
-    });
+    // No cap unless STRATA_SHADOW_MAX_BYTES / _MB or the settings page sets one.
+    const cap = shadowMaxBytes(process.env, readSettings().archiveCapMB);
+    // Sessions archived in DSH keep their archives under a cap too.
+    const archived = cap > 0 ? readArchiveState(this.ctx) : null;
+    const rotation = cap > 0
+      ? rotateShadow({
+        dir: shadow,
+        incomingBytes: incoming,
+        protectPath: file,
+        protectPaths,
+        sessionKey: warnKey,
+        cap,
+        keepSession: (key) => archived.ids.has(key),
+      })
+      : { ok: true, deleted: 0, freed: 0, used: 0, cap: 0, oversize: false, overCap: false, failed: false };
     if (!rotation.ok) {
       this.warnShadowFull(warnKey, shadow, rotation.used, cap);
       if (required) throw new Error("strata: shadow backup is full; leaving the span");

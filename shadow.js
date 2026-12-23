@@ -46,12 +46,21 @@ export function shadowFileBody(sessionKey, body) {
   return `# strata-session ${key}\n${body || ""}`;
 }
 
-export function shadowMaxBytes(env = process.env) {
+/**
+ * Archive size cap in bytes, or 0 for none (the default after 0.5.5: archives
+ * are kept, and only the settings page's size warning speaks above 1 GB).
+ * STRATA_SHADOW_MAX_BYTES, then STRATA_SHADOW_MAX_MB, win over the settings
+ * page's optional cap (`pageMB`), so a user who set either keeps the old
+ * rotation.
+ */
+export function shadowMaxBytes(env = process.env, pageMB = 0) {
   const bytes = Number(env.STRATA_SHADOW_MAX_BYTES);
   if (Number.isFinite(bytes) && bytes > 0) return Math.floor(bytes);
   const mb = Number(env.STRATA_SHADOW_MAX_MB);
   if (Number.isFinite(mb) && mb > 0) return Math.floor(mb * 1024 * 1024);
-  return 128 * 1024 * 1024;
+  const page = Number(pageMB);
+  if (Number.isFinite(page) && page > 0) return Math.floor(page * 1024 * 1024);
+  return 0;
 }
 
 function readSessionKey(file) {
@@ -139,9 +148,10 @@ export function listShadowEntries(dir, alive = processAlive) {
  * another live process owns, `protectPath(s)`, and any session's fold
  * records and card list. When only those are left the write goes ahead over
  * the cap (`overCap`), because refusing it would drop the span's only copy.
- * `ok` is false only when a delete failed.
+ * `keepSession(key)` true also keeps a session's files (sessions archived in
+ * DSH). `ok` is false only when a delete failed.
  */
-export function rotateShadow({ dir, incomingBytes, protectPath, protectPaths = [], sessionKey, cap, unlink = unlinkSync, alive = processAlive }) {
+export function rotateShadow({ dir, incomingBytes, protectPath, protectPaths = [], sessionKey, cap, unlink = unlinkSync, alive = processAlive, keepSession = () => false }) {
   const files = listShadowEntries(dir, alive);
   const protect = new Set([protectPath, ...protectPaths].filter(Boolean).map((path) => resolve(path)));
   const current = sanitizeSessionKey(sessionKey);
@@ -161,6 +171,7 @@ export function rotateShadow({ dir, incomingBytes, protectPath, protectPaths = [
       continue;
     }
     if (file.live || file.sessionKey === current || sanitizeSessionKey(file.sessionKey) === current) continue;
+    if (keepSession(sanitizeSessionKey(file.sessionKey))) continue;
     dead.push(file);
   }
   legacy.sort(byAge);
