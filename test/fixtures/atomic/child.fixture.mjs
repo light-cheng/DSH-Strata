@@ -38,4 +38,17 @@ if (role === "owner-engine") {
 } else if (role === "cards") {
   const { recordCard } = await import("../../../lib/archive.js");
   loop((i) => recordCard(dir, `cut-${1_700_000_000_000 + (i % 5)}-aaaaaaaa`, { seqs: [i], toolCallIds: [`call-${i}`] }));
+} else if (role === "cards-many") {
+  // A whole run of distinct cards, then report and exit (card-index-concurrent.test.mjs).
+  const { recordCard } = await import("../../../lib/archive.js");
+  const count = Number(process.argv[5] || 300);
+  process.send("go");
+  await new Promise((resolve) => process.once("message", resolve));
+  for (let i = 0; i < count; i += 1) recordCard(dir, `cut-${key}-${i}`, { seqs: [i], toolCallIds: [`call-${key}-${i}`] });
+  process.send("done", () => process.exit(0));
+} else if (role === "cards-lock-hold") {
+  // Holds the card index lock as a live process would, until killed.
+  writeFileSync(join(dir, "cards.json.lock"), `${process.pid} held-by-test\n`, { flag: "wx", mode: 0o600 });
+  process.send("go");
+  setInterval(() => {}, 1_000);
 }
