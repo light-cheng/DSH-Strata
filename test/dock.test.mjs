@@ -196,3 +196,47 @@ test("token cap explainer (#36): shown only when the cap is on, the same whateve
   }
   assert.doesNotMatch(settingsZh.capHint, /适合/, "the explainer says which models; the hint no longer repeats it");
 });
+
+test("token cap input (#36): clearing or typing 0 keeps the switch on and shows the error; only the switch turns it off", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { runInNewContext } = await import("node:vm");
+  let mod;
+  const createElement = (type, props, ...children) => ({ type, props: props || {}, children });
+  const window = { __ModuleLoader__: { load: ({ factory }) => { mod = factory(() => ({ createElement, useEffect() {}, useLayoutEffect() {}, useRef() {}, useState() {} })); } } };
+  runInNewContext(readFileSync(new URL("../client.js", import.meta.url), "utf8"), { window });
+  const { CapSection, settingsZh, normalise, draftProblem, saveOps, CAP } = mod.__test;
+  const flat = (node) => (node == null || node === false ? [] : typeof node !== "object" ? [String(node)] : Array.isArray(node) ? node.flatMap(flat) : [node, ...flat(node.children)]);
+  const nodes = (tree) => flat(tree).filter((n) => typeof n === "object");
+  const t = (key) => settingsZh[key];
+  const saved = normalise({ autoFoldMaxTokens: 180000 });
+  const view = (value) => {
+    const draft = { ...saved, autoFoldMaxTokens: value };
+    let next;
+    const tree = CapSection({ draft, t, problem: draftProblem(draft), writable: true, set: () => (v) => { next = v; } });
+    const all = nodes(tree);
+    return {
+      on: tree.props["data-strata-cap"] === "on",
+      input: all.some((n) => n.props.className === "strata-input strata-cap-input"),
+      error: all.some((n) => n.props.className === "strata-error"),
+      problem: draftProblem(draft),
+      toggle: (to) => { all.find((n) => n.props.label === t("cap")).props.onChange(to); return next; },
+      draft,
+    };
+  };
+  // 1. 180000 → "" → "1" → "150000": the block stays, errors in between, then it saves as 150000.
+  for (const [value, problem] of [[180000, ""], ["", "invalidNumber"], ["1", "capTooSmall"], ["150000", ""]]) {
+    const v = view(value);
+    assert.deepEqual([v.on, v.input, v.problem, v.error], [true, true, problem, problem !== ""], `typed ${JSON.stringify(value)}`);
+  }
+  assert.deepEqual(JSON.parse(JSON.stringify(saveOps(view("150000").draft, saved))), [{ op: "set", path: ["autoFoldMaxTokens"], value: 150000 }]);
+  // 2. typing 0 is a too-small cap, not "off".
+  const zero = view("0");
+  assert.deepEqual([zero.on, zero.input, zero.problem, zero.error], [true, true, "capTooSmall", true]);
+  // 3. the switch: off saves as off (unset) without an error; on again fills in 180000.
+  const offValue = view(180000).toggle(false);
+  assert.equal(offValue, 0);
+  const off = view(offValue);
+  assert.deepEqual([off.on, off.input, off.problem], [false, false, ""]);
+  assert.deepEqual(JSON.parse(JSON.stringify(saveOps(off.draft, saved))), [{ op: "unset", path: ["autoFoldMaxTokens"] }]);
+  assert.equal(off.toggle(true), CAP.suggested);
+});

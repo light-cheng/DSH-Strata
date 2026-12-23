@@ -697,6 +697,15 @@ window.__ModuleLoader__.load({
     const fill = (text, vars) => String(text).replace(/\{(\w+)\}/g, (all, key) => (vars[key] ?? all))
     const capK = (n) => `${Math.round(n / 1000)}K`
     /** The lines a cap gives on a window large enough for it to apply (the target leaves fixed overhead out, hence "about"). */
+    /** The cap is off only as the number 0 (the switch, or a saved config); anything typed in the box ('' or '0' included) keeps it on. */
+    const capOn = (value) => value !== 0 && value !== undefined && value !== null
+    /** The cap box's own problem: '' while off or valid. */
+    const capProblem = (value) => {
+      if (!capOn(value)) return ''
+      const n = Number(value)
+      if (String(value).trim() === '' || !Number.isInteger(n) || n < 0) return 'invalidNumber'
+      return n < CAP.minTokens ? 'capTooSmall' : ''
+    }
     const capLines = (cap) => ({ cap: capK(cap), fold: capK(cap), force: capK(cap * CAP.forceRatio), hard: capK(cap * CAP.hardRatio), target: capK(cap * CAP.targetRatio), min: capK(CAP.minTokens) })
 
     const settingsEn = {
@@ -882,8 +891,8 @@ window.__ModuleLoader__.load({
         if (auto < 1 || force < 1 || target < 1 || auto > 95 || force > 95 || target > 95) return 'invalidNumber'
         if (force < auto || target >= auto) return 'linesOrder'
       }
-      const cap = Number(draft.autoFoldMaxTokens)
-      if (cap > 0 && cap < CAP.minTokens) return 'capTooSmall'
+      const cap = capProblem(draft.autoFoldMaxTokens)
+      if (cap) return cap
       return ''
     }
 
@@ -998,7 +1007,8 @@ window.__ModuleLoader__.load({
 
     /** Token cap block (#36): switch, number, derived lines, and a fixed explainer that talks about the suggested value only. */
     function CapSection({ draft, t, problem, writable, set }) {
-      const on = Number(draft.autoFoldMaxTokens) > 0
+      const on = capOn(draft.autoFoldMaxTokens)
+      const own = capProblem(draft.autoFoldMaxTokens)
       const item = (title, body) => h('p', { className: 'strata-hint' }, h('strong', { className: 'strata-cap-why-title' }, t(title)), ' ', t(body))
       return h(
         'div',
@@ -1009,8 +1019,8 @@ window.__ModuleLoader__.load({
               'div',
               { className: 'strata-cap-body' },
               h(SField, { label: t('capTokens'), hint: null }, h('input', { className: 'strata-input strata-cap-input', type: 'number', min: CAP.minTokens, step: 1000, value: draft.autoFoldMaxTokens, disabled: !writable, onChange: (event) => set('autoFoldMaxTokens')(event.target.value) })),
-              problem === 'capTooSmall' || problem === 'invalidNumber'
-                ? h('p', { className: 'strata-error' }, fill(t(problem), capLines(CAP.minTokens)))
+              own
+                ? h('p', { className: 'strata-error' }, fill(t(own), capLines(CAP.minTokens)))
                 : h('p', { className: 'strata-cap-lines' }, fill(t('capDerived'), capLines(Number(draft.autoFoldMaxTokens)))),
               h('div', { className: 'strata-cap-why' }, item('capWhyTitle', 'capWhy'), item('capWhy180Title', 'capWhy180'), item('capHowTitle', 'capHow'), h('p', { className: 'strata-hint' }, t('capNote'))),
             )
