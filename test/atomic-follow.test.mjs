@@ -326,6 +326,148 @@ test("an empty .follow-cancel file from a development version changes nothing", 
   assert.ok(existsSync(w.text("gone")));
 });
 
+// ------------------------------------------------------------------ a restart after nothing could be recorded
+
+/** The state file and the timer are held by another program; anything else can be written. */
+const heldRecords = {
+  ...heldTimer,
+  renameSync: (real) => (from, to) => {
+    if (basename(String(to)) === ".follow-state.json") throw failure("EBUSY");
+    return real(from, to);
+  },
+  writeFileSync: (real) => (path, ...rest) => {
+    if (basename(String(path)) === ".follow-state.json") throw failure("EBUSY");
+    return real(path, ...rest);
+  },
+};
+/** The archive folder's disk takes nothing at all. */
+const deadDisk = (w) => {
+  const refuse = (real) => (path, ...rest) => {
+    if (String(path).startsWith(w.archiveRoot)) throw failure("EROFS");
+    return real(path, ...rest);
+  };
+  return { unlinkSync: refuse, renameSync: refuse, linkSync: refuse, writeFileSync: refuse, mkdirSync: refuse, openSync: (real) => (path, flags, ...rest) => {
+    if (String(path).startsWith(w.archiveRoot) && flags !== "r") throw failure("EROFS");
+    return real(path, flags, ...rest);
+  } };
+};
+async function restart(w) {
+  resetFollowState();
+  await recordSessionSource(w.ctx, "stay", w.dir("stay"));
+}
+/** 23 h counted for `gone`, one hour short of the delete. */
+async function almostDue() {
+  const w = world();
+  await w.add("stay");
+  await w.add("gone");
+  w.down("gone");
+  await w.look(T0);
+  await w.look(T0 + 23 * HOUR);
+  return w;
+}
+/** Gone again from hour 30: kept for a whole new wait, and deleted after it. */
+async function wholeNewWait(w, { days = 7 } = {}) {
+  await w.look(T0 + 30 * HOUR);
+  const end = 30 + days * 24;
+  for (let at = 36; at < end; at += 6) {
+    await w.look(T0 + at * HOUR);
+    assert.ok(existsSync(w.text("gone")), `${at - 30} h into the second absence`);
+  }
+  await w.look(T0 + end * HOUR);
+  assert.equal(existsSync(w.text("gone")), false, "the new timer does finish");
+  assert.deepEqual(readdirSync(w.archiveRoot).filter((name) => name.startsWith(".follow-lost")), []);
+}
+
+for (const [name, patch] of [["both records are held", () => heldRecords], ["the archive disk is read-only", deadDisk]]) {
+  test(`${name}: a cancellation outside a look survives a restart`, async () => {
+    const w = await almostDue();
+    w.up("gone");
+    await withFs(patch(w), () => recordSessionSource(w.ctx, "gone", w.dir("gone")));
+    w.down("gone");
+    await restart(w);
+    await wholeNewWait(w);
+  });
+
+  test(`${name} during a look: a cancellation survives a restart`, async () => {
+    const w = await almostDue();
+    w.up("gone");
+    // Held from the middle of the look on: its number is already written.
+    const real = {};
+    const report = await withFs({ renameSync: (rename) => (from, to) => {
+      rename(from, to);
+      if (real.renameSync || basename(String(to)) !== ".follow-state.json") return;
+      for (const [key, make] of Object.entries(patch(w))) {
+        real[key] = fs[key];
+        fs[key] = make(real[key]);
+      }
+      syncBuiltinESMExports();
+    } }, async () => {
+      try {
+        return await w.look(T0 + 24 * HOUR);
+      } finally {
+        Object.assign(fs, real);
+        syncBuiltinESMExports();
+      }
+    });
+    assert.equal(report.kept, "cancel-unwritable");
+    assert.equal(report.deleted, 0);
+    w.down("gone");
+    await restart(w);
+    await wholeNewWait(w);
+  });
+}
+
+test("a look that was cut off: old timers start over on 7 days", async () => {
+  const w = await almostDue();
+  const state = w.json(".follow-state.json");
+  assert.deepEqual(state.open, {}, "a finished look leaves nothing open");
+  writeFileSync(join(w.archiveRoot, ".follow-state.json"), JSON.stringify({ ...state, seq: state.seq + 1, open: { abc: 999_999_999 } }));
+  await restart(w);
+  await wholeNewWait(w);
+});
+
+test("a look another running process is in the middle of changes nothing", async () => {
+  const w = await almostDue();
+  const state = w.json(".follow-state.json");
+  writeFileSync(join(w.archiveRoot, ".follow-state.json"), JSON.stringify({ ...state, open: { abc: process.ppid } }));
+  await w.look(T0 + 25 * HOUR);
+  assert.equal(existsSync(w.text("gone")), false);
+  assert.deepEqual(w.json(".follow-state.json").open, { abc: process.ppid }, "its entry is its own to close");
+});
+
+test("a failed look that could not be recorded: the time across it does not count after a restart", async () => {
+  const w = world();
+  await w.add("stay");
+  await w.add("gone");
+  w.down("gone");
+  await w.look(T0);
+  await withFs(heldRecords, () => w.look(T0 + 12 * HOUR));
+  await restart(w);
+  await w.look(T0 + 25 * HOUR);
+  assert.equal(w.json("gone", "missing.json").accrued, 0);
+  assert.ok(existsSync(w.text("gone")));
+});
+
+test("written to since the timer started, by a process that cancels nothing (0.5.5): the wait starts over", async () => {
+  const w = await almostDue();
+  const later = Date.now() / 1000 + 5;
+  writeFileSync(join(w.dir("gone"), "raw-0123456789abcdef.txt"), "new output");
+  fs.utimesSync(join(w.dir("gone"), "raw-0123456789abcdef.txt"), later, later);
+  await wholeNewWait(w, { days: 1 });
+});
+
+test("DSH run only for a moment each day: the timer finishes all the same", async () => {
+  const w = world();
+  await w.add("stay");
+  await w.add("gone");
+  w.down("gone");
+  for (const day of [0, 1]) {
+    await restart(w);
+    await w.look(T0 + day * 24 * HOUR);
+  }
+  assert.equal(existsSync(w.text("gone")), false);
+});
+
 // ------------------------------------------------------------------ claims
 
 test("a claim is created only where there is none, with and without hard links", async () => {

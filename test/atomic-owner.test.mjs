@@ -114,7 +114,7 @@ function purge(w, words) {
 /** A timer that is already due (and its look number), so the next look may delete. */
 function dueTimer(w) {
   writeFileSync(join(w.archiveRoot, ".follow-state.json"), JSON.stringify({ v: 2, seq: 1, invalidSeq: 0, roots: {}, profiles: {}, folders: {} }));
-  writeFileSync(join(w.archive, "missing.json"), JSON.stringify({ v: 2, since: 1, accrued: 30 * DAY, lastSeen: Date.now() - 1000, seenSeq: 1, startSeq: 1, mass: false }));
+  writeFileSync(join(w.archive, "missing.json"), JSON.stringify({ v: 2, since: 1, accrued: 30 * DAY, lastSeen: Date.now() - 1000, seenSeq: 1, startSeq: 1, mass: false, newest: 8e15 }));
 }
 
 const CLEANUPS = {
