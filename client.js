@@ -711,10 +711,16 @@ window.__ModuleLoader__.load({
       modeCustomHint: 'Set the lines yourself below. Applies immediately.',
       modeApplies: 'Applies immediately (next turn end or step). On small windows the lines are lowered below DSH’s official summary line; /strata detail shows it.',
       cap: 'Token cap',
-      capHint: 'Off by default: the lines follow the window percentages above. On: folding starts once the context reaches this token count: Strata reminds the model first, folds by itself after 2 unanswered reminders, and stops waiting at the force line; the target follows. For large-window models that charge more past a token count. Every mode. Cost first folds only at the end of a turn, so one turn that reads a lot can still pass it. Applies immediately.',
+      capHint: 'Off by default: the lines follow the window percentages above. On: folding starts once the context reaches this token count: Strata reminds the model first, folds by itself after 2 unanswered reminders, and stops waiting at the force line; the target follows. Every mode. Cost first folds only at the end of a turn, so one turn that reads a lot can still pass it. Applies immediately.',
       capTokens: 'Start folding at (tokens)',
       capDerived: 'With {cap}: fold line {fold}, force line {force}, target about {target}; above {hard} folds still land, whatever the cache cost.',
-      capExample: 'Example: a 1M model that charges double past 272K, cap 180000 → 180K / 216K / 234K. For models that charge more past 200K (such as Gemini Pro), enter 150000. A 200K-window model keeps its percentage lines, which are lower. /strata detail shows the lines of each session.',
+      capWhyTitle: 'Why set it',
+      capWhy: 'Some large-window models bill the whole request at a higher rate once its input passes a set length: input usually costs double, and cached input goes up too. Every request carries the whole context, so past that length each request costs more until a fold brings it back under.',
+      capWhy180Title: 'Why 180K is filled in',
+      capWhy180: 'It leaves room for models that charge more past 272K (such as GPT-5.4): with 180K the last line is 234K, 38K below 272K, for what one turn reads in.',
+      capHowTitle: 'What to enter',
+      capHow: "For models that charge more past 200K (such as Gemini Pro), enter 150000. Models whose price does not depend on length do not need it. Thresholds change; the provider's pricing page has the current one.",
+      capNote: 'A 200K-window model keeps its percentage lines, which are lower. /strata detail shows the lines of each session.',
       capTooSmall: 'The cap must be at least {min} tokens. To turn it off, use the switch.',
       advanced: 'Custom values',
       autoFoldPct: 'Auto-fold line (% of window)',
@@ -785,10 +791,16 @@ window.__ModuleLoader__.load({
       modeCustomHint: '在下面自己设置各条线。立即生效。',
       modeApplies: '立即生效（下一次轮末或下一步）。窗口较小时，各条线会自动降到 DSH 官方摘要触发线之下；/strata detail 里能看到。',
       cap: '折叠上限（按 token 数）',
-      capHint: '默认关闭：各条线按上面的窗口百分比算。打开后，上下文到这个 token 数就开始折叠：先提醒模型，连续 2 次没回应就自动折叠；涨到强制折叠线则不再等提醒。折叠目标随之推算。适合窗口很大、但超过某个 token 数就涨价的模型。所有模式都生效。默认的成本优先模式只在一轮结束时折叠，一轮里读入很多内容时仍可能越过这个数。立即生效。',
+      capHint: '默认关闭：各条线按上面的窗口百分比算。打开后，上下文到这个 token 数就开始折叠：先提醒模型，连续 2 次没回应就自动折叠；涨到强制折叠线则不再等提醒。折叠目标随之推算。所有模式都生效。默认的成本优先模式只在一轮结束时折叠，一轮里读入很多内容时仍可能越过这个数。立即生效。',
       capTokens: '从多少 token 开始折叠',
       capDerived: '按 {cap} 推算：折叠线 {fold}，强制折叠线 {force}，折叠目标约 {target}；超过 {hard} 时不再计较缓存成本，照样折叠。',
-      capExample: '例：1M 窗口、超过 272K 就翻倍计价的模型，填 180000 → 180K / 216K / 234K。超过 200K 就涨价的模型（如 Gemini Pro），建议填 150000。200K 窗口的模型按百分比算出的线更低，仍按百分比。每个会话实际用的线见 /strata detail。',
+      capWhyTitle: '为什么要设',
+      capWhy: '有些大窗口模型，一次请求的输入超过某个长度，整次请求就按更高单价算：输入单价常常翻倍，命中缓存的部分也会涨。每次请求都带着整段上下文，所以越线后每次都贵，直到折叠回线下。',
+      capWhy180Title: '为什么预填 180K',
+      capWhy180: '给超过 272K 涨价的模型（如 GPT-5.4）留余量：填 180K 时最后一条线是 234K，离 272K 还有 38K，留给一轮里新读入的内容。',
+      capHowTitle: '怎么填',
+      capHow: '超过 200K 涨价的模型（如 Gemini Pro）填 150000；不按长度涨价的模型不用打开。涨价点会变，以服务商定价页为准。',
+      capNote: '200K 窗口的模型按百分比算出的线更低，仍按百分比；每个会话实际用的线见 /strata detail。',
       capTooSmall: '上限至少 {min} token。要关闭请用开关。',
       advanced: '自定义数值（仅在自定义模式下生效）',
       autoFoldPct: '自动折叠线（占窗口 %）',
@@ -984,6 +996,28 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /** Token cap block (#36): switch, number, derived lines, and a fixed explainer that talks about the suggested value only. */
+    function CapSection({ draft, t, problem, writable, set }) {
+      const on = Number(draft.autoFoldMaxTokens) > 0
+      const item = (title, body) => h('p', { className: 'strata-hint' }, h('strong', { className: 'strata-cap-why-title' }, t(title)), ' ', t(body))
+      return h(
+        'div',
+        { className: 'strata-cap', 'data-strata-cap': on ? 'on' : 'off' },
+        h(SToggle, { label: t('cap'), hint: t('capHint'), checked: on, disabled: !writable, onChange: (next) => set('autoFoldMaxTokens')(next ? CAP.suggested : 0) }),
+        on
+          ? h(
+              'div',
+              { className: 'strata-cap-body' },
+              h(SField, { label: t('capTokens'), hint: null }, h('input', { className: 'strata-input strata-cap-input', type: 'number', min: CAP.minTokens, step: 1000, value: draft.autoFoldMaxTokens, disabled: !writable, onChange: (event) => set('autoFoldMaxTokens')(event.target.value) })),
+              problem === 'capTooSmall' || problem === 'invalidNumber'
+                ? h('p', { className: 'strata-error' }, fill(t(problem), capLines(CAP.minTokens)))
+                : h('p', { className: 'strata-cap-lines' }, fill(t('capDerived'), capLines(Number(draft.autoFoldMaxTokens)))),
+              h('div', { className: 'strata-cap-why' }, item('capWhyTitle', 'capWhy'), item('capWhy180Title', 'capWhy180'), item('capHowTitle', 'capHow'), h('p', { className: 'strata-hint' }, t('capNote'))),
+            )
+          : null,
+      )
+    }
+
     function SettingsPage({ ctx, t }) {
       const form = ctx.configForms.get(ENTRY_ID)
       const [snapshot, setSnapshot] = useState(() => form.getSnapshot())
@@ -1083,22 +1117,7 @@ window.__ModuleLoader__.load({
           ),
           h('p', { className: 'strata-hint' }, t(modeHint)),
           h('p', { className: 'strata-hint' }, t('modeApplies')),
-          h(
-            'div',
-            { className: 'strata-cap', 'data-strata-cap': Number(draft.autoFoldMaxTokens) > 0 ? 'on' : 'off' },
-            h(SToggle, { label: t('cap'), hint: t('capHint'), checked: Number(draft.autoFoldMaxTokens) > 0, disabled: !writable, onChange: (on) => set('autoFoldMaxTokens')(on ? CAP.suggested : 0) }),
-            Number(draft.autoFoldMaxTokens) > 0
-              ? h(
-                  'div',
-                  { className: 'strata-cap-body' },
-                  h(SField, { label: t('capTokens'), hint: null }, h('input', { className: 'strata-input strata-cap-input', type: 'number', min: CAP.minTokens, step: 1000, value: draft.autoFoldMaxTokens, disabled: !writable, onChange: (event) => set('autoFoldMaxTokens')(event.target.value) })),
-                  problem === 'capTooSmall' || problem === 'invalidNumber'
-                    ? h('p', { className: 'strata-error' }, fill(t(problem), capLines(CAP.minTokens)))
-                    : h('p', { className: 'strata-cap-lines' }, fill(t('capDerived'), capLines(Number(draft.autoFoldMaxTokens)))),
-                  h('p', { className: 'strata-hint' }, t('capExample')),
-                )
-              : null,
-          ),
+          CapSection({ draft, t, problem, writable, set }),
           draft.mode === 'custom'
             ? h(
                 'div',
@@ -1155,6 +1174,8 @@ window.__ModuleLoader__.load({
       .strata-cap{display:flex;flex-direction:column;gap:10px;border-top:1px solid var(--dsw-alias-border-l1);padding-top:10px}
       .strata-cap-body{display:flex;flex-direction:column;gap:6px}
       .strata-cap-input{max-width:220px}
+      .strata-cap-why{display:flex;flex-direction:column;gap:4px}
+      .strata-cap-why-title{font-weight:600;color:var(--dsw-alias-label-primary)}
       .strata-cap-lines{margin:0;font-size:12px;color:var(--dsw-alias-label-primary)}
       .strata-field{display:flex;flex-direction:column;gap:4px;min-width:0}
       .strata-label{font-size:12px;color:var(--dsw-alias-label-secondary);font-weight:500}
@@ -1235,6 +1256,6 @@ window.__ModuleLoader__.load({
       )
     }
 
-    return { inject: ['slots', 'locale'], apply, __test: { pickEvent, eventLabel, eventSentence, kTokens, observe, pushRecent, startDwell, pauseDwell, resumeDwell, dwellActive, dockState, resetLine, resetOnEnter, SHOW_MS, RECENT_MAX, en, zh, settingsEn, settingsZh, normalise, draftProblem, saveOps, capLines, CAP, resetOps, DEFAULTS, familyRows, familyTextKey, FamilyCard, FAMILY, SaveBar } }
+    return { inject: ['slots', 'locale'], apply, __test: { pickEvent, eventLabel, eventSentence, kTokens, observe, pushRecent, startDwell, pauseDwell, resumeDwell, dwellActive, dockState, resetLine, resetOnEnter, SHOW_MS, RECENT_MAX, en, zh, settingsEn, settingsZh, normalise, draftProblem, saveOps, capLines, CAP, CapSection, resetOps, DEFAULTS, familyRows, familyTextKey, FamilyCard, FAMILY, SaveBar } }
   },
 })

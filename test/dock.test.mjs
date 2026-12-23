@@ -167,6 +167,32 @@ test("settings page client: zh / en parity, defaults match the Config, save and 
   assert.match(settingsEn.capHint, /only at the end of a turn/);
   for (const text of [settingsZh.capDerived, settingsEn.capDerived]) assert.match(text, /\{target\}/);
   assert.match(settingsZh.capDerived, /约 \{target\}/);
-  assert.match(settingsZh.capExample, /180000 → 180K \/ 216K \/ 234K/);
-  assert.doesNotMatch(settingsZh.capExample + settingsEn.capExample, /100K|120K/, "no numbers for the 200K window");
+  assert.doesNotMatch(settingsZh.capNote + settingsEn.capNote, /100K|120K/, "no numbers for the 200K window");
+});
+
+test("token cap explainer (#36): shown only when the cap is on, the same whatever number is typed, numbers follow CAP", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { runInNewContext } = await import("node:vm");
+  let mod;
+  const createElement = (type, props, ...children) => ({ type, props: props || {}, children });
+  const window = { __ModuleLoader__: { load: ({ factory }) => { mod = factory(() => ({ createElement, useEffect() {}, useLayoutEffect() {}, useRef() {}, useState() {} })); } } };
+  runInNewContext(readFileSync(new URL("../client.js", import.meta.url), "utf8"), { window });
+  const { CapSection, settingsZh, settingsEn, CAP, normalise } = mod.__test;
+  const flat = (node) => (node == null || node === false ? [] : typeof node !== "object" ? [String(node)] : Array.isArray(node) ? node.flatMap(flat) : [node, ...flat(node.children)]);
+  const byClass = (tree, cls) => flat(tree).filter((n) => typeof n === "object" && n.props.className === cls);
+  const text = (nodes) => flat(nodes).filter((n) => typeof n === "string").join("");
+  const base = normalise({});
+  for (const dict of [settingsZh, settingsEn]) {
+    const props = (cap) => ({ draft: { ...base, autoFoldMaxTokens: cap }, t: (key) => dict[key], problem: "", writable: true, set: () => () => {} });
+    assert.equal(byClass(CapSection(props(0)), "strata-cap-why").length, 0, "off: no explainer");
+    const at180 = CapSection(props(180000));
+    const at150 = CapSection(props(150000));
+    assert.equal(byClass(at180, "strata-cap-why").length, 1, "on: explainer shown");
+    assert.notEqual(text(byClass(at180, "strata-cap-lines")), text(byClass(at150, "strata-cap-lines")), "derived line follows the input");
+    assert.equal(text(byClass(at180, "strata-cap-why")), text(byClass(at150, "strata-cap-why")), "explainer does not change with the input");
+    const k = (n) => `${Math.round(n / 1000)}K`;
+    const why = text(byClass(at180, "strata-cap-why"));
+    for (const figure of [k(CAP.suggested), k(CAP.suggested * CAP.hardRatio), k(272000 - CAP.suggested * CAP.hardRatio), "272K", "200K", "150000"]) assert.ok(why.includes(figure), `explainer names ${figure}`);
+  }
+  assert.doesNotMatch(settingsZh.capHint, /适合/, "the explainer says which models; the hint no longer repeats it");
 });
