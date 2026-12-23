@@ -141,7 +141,7 @@ test("archive upkeep never deletes a session this process owns, however long it 
   const old = Date.now() + 30 * 24 * 3600 * 1000;
   assert.deepEqual(endedArchives(archive, { olderThanMs: 1, now: old, keepOwnedHere: true }).map((row) => row.key), ["session-gone"]);
   assert.deepEqual(endedArchives(archive, { olderThanMs: 1, now: old }).map((row) => row.key).sort(), ["session-gone", "session-idle"], "purge ended passes its open sessions instead");
-  const result = archiveUpkeep({ archiveDir: archive, archiveKeepDays: 1, archiveMaxMB: 0 }, undefined, old, { workspaceRegistry: { archivedSessionIds: [] } });
+  const result = archiveUpkeep({ archiveDir: archive, archiveKeepDays: 1, archiveMaxMB: 0 }, undefined, old);
   assert.equal(result.removed.sessions, 1);
   assert.equal(existsSync(join(mine, "cut-1-aaaaaaaa.txt")), true);
   assert.equal(existsSync(join(gone, "cut-1-aaaaaaaa.txt")), false);

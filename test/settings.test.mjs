@@ -198,7 +198,7 @@ test("archive: ended sessions exclude open ones; upkeep deletes only with keep-d
     assert.equal(warned.length, 1);
     assert.equal(archiveTotals(root).sessions, 3);
     // Keep-days on: the old ones go, the fresh one stays.
-    const result = archiveUpkeep(readSettings({ STRATA_SHADOW_DIR: root, STRATA_ARCHIVE_KEEP_DAYS: "3" }, {}), { warn() {}, info() {} }, Date.now(), { workspaceRegistry: { archivedSessionIds: [] } });
+    const result = archiveUpkeep(readSettings({ STRATA_SHADOW_DIR: root, STRATA_ARCHIVE_KEEP_DAYS: "3" }, {}), { warn() {}, info() {} });
     assert.equal(result.removed.sessions, 2);
     assert.ok(existsSync(join(root, "fresh1")) && !existsSync(join(root, "ended1")));
     assert.deepEqual(purgeSessions([]), { sessions: 0, files: 0, bytes: 0 });

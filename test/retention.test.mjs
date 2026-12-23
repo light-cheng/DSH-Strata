@@ -1,7 +1,7 @@
 // Archive retention: no size cap unless one is set (environment or settings
-// page), and archives of sessions archived in DSH are never removed by
-// automatic cleanup or a plain `/strata purge ended`. When the archive state
-// cannot be read, every archive is kept.
+// page); a plain `/strata purge ended` and cap rotation keep sessions archived
+// in DSH (purge also keeps all when the archive state cannot be read);
+// keep-days cleanup, once the user sets it, expires archived sessions too.
 import "./helpers/isolated-home.mjs";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, openSync, closeSync, ftruncateSync, rmSync, utimesSync, writeFileSync } from "node:fs";
@@ -158,15 +158,22 @@ test("purge ended: archive state unreadable → nothing is removed", () => {
   rmSync(join(archive, "u-ended"), { recursive: true, force: true });
 });
 
-test("keep days: automatic cleanup skips archived sessions and keeps all when the state is unknown", () => {
+test("keep days: archived sessions expire like any other, whatever the archive state", () => {
   const settings = readSettings({ STRATA_SHADOW_DIR: archive, STRATA_ARCHIVE_KEEP_DAYS: "3" }, {});
+  const logger = { info() {}, warn() {} };
   plantEnded("k-archived", 0.01, { daysOld: 10 });
   plantEnded("k-ended", 0.01, { daysOld: 10 });
-  const logger = { info() {}, warn() {} };
+  plantEnded("k-fresh", 0.01);
   archiveUpkeep(settings, logger, Date.now());
-  assert.ok(existsSync(join(archive, "k-ended")) && existsSync(join(archive, "k-archived")), "unknown state: nothing removed");
-  archiveUpkeep(settings, logger, Date.now(), { workspaceRegistry: registry(["k-archived"]) });
-  assert.ok(!existsSync(join(archive, "k-ended")), "a plain old ended session goes");
-  assert.ok(existsSync(join(archive, "k-archived", "cut-1-0123abcd.txt")), "an archived one stays");
-  rmSync(join(archive, "k-archived"), { recursive: true, force: true });
+  assert.ok(!existsSync(join(archive, "k-archived")), "an archived session past keep-days is cleaned up");
+  assert.ok(!existsSync(join(archive, "k-ended")), "so is a plain ended one");
+  assert.ok(existsSync(join(archive, "k-fresh")), "a recent one stays");
+  rmSync(join(archive, "k-fresh"), { recursive: true, force: true });
+});
+
+test("keep days: 0 (default) cleans nothing, archived or not", () => {
+  plantEnded("z-old", 0.01, { daysOld: 400 });
+  archiveUpkeep(readSettings({ STRATA_SHADOW_DIR: archive }, {}), { info() {}, warn() {} }, Date.now());
+  assert.ok(existsSync(join(archive, "z-old", "cut-1-0123abcd.txt")));
+  rmSync(join(archive, "z-old"), { recursive: true, force: true });
 });

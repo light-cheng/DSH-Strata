@@ -141,13 +141,13 @@ DSH 插件页里 Strata 分层上下文的详情下面有 **Strata 设置**（We
 | 存档位置 | `<DSH_HOME>/strata` | 对新会话生效；已打开的会话继续用原来的文件夹 |
 | 存档大小提醒上限 | 1024 MB | 超过时在日志和 `/strata detail` 里提醒；提醒本身不删文件 |
 | 存档总量上限 | 0（不设上限） | 大于 0 时，所有存档加起来超过它，会删已结束会话里最旧的原文文件；当前会话、DSH 里已归档的会话和折叠记录不删。`STRATA_SHADOW_MAX_MB` 优先 |
-| 已结束会话的存档保留天数 | 0 天（从不删除） | 大于 0 时，超过这么多天没用过的会话存档会被自动删除；DSH 里已归档的会话一直保留 |
+| 已结束会话的存档保留天数 | 0 天（从不删除） | 大于 0 时，超过这么多天没用过的会话存档会被自动删除，DSH 里已归档的会话也一样 |
 
 **恢复默认** 会清掉设置页上的全部值。这些值存在 profile 的 `cordis.patch.yml` 里 `strata-gate` 这个 id 下，所以 headless、TUI 等 profile 也可以直接在那里写（例如 `mode: quality`）。内部参数（缓存价格比、升级系数、最小批量、L1 上限）仍然只用环境变量。
 
 **小窗口自动下调。** DSH 官方摘要（L∞）的触发线是 min(0.8 × 窗口, 窗口 − maxTokens − 65536)。窗口小于约 204K 时，这条线会低于预设的线，Strata 就永远赶不上在它之前折叠。这时 Strata 把自动折叠线和强制折叠线降到它下面 5 个百分点（目标不变，自定义值也会下调）；`/strata detail` 里会显示，例如 `官方摘要触发线 约 118.1K（59%）；已按窗口下调到 54%`。1M 窗口不受影响。
 
-只读信息在 `/strata detail` 里：模式及其来源、窗口及其来源（服务商报告或 1M 默认值）、本会话和全部会话的存档大小、存档位置、官方摘要触发线。`/strata purge ended` 清理已结束会话的存档（不含本会话、本进程里打开的会话、另一个仍在运行的 DSH 正在写的会话，以及 DSH 里已归档的会话），需要再发 `/strata purge ended confirm` 确认。要连已归档的会话一起清理，先发 `/strata purge ended archived`，再发 `/strata purge ended archived confirm`。读不到 DSH 归档状态时（没有会话归档功能的 profile，例如 TUI），普通的 `purge ended` 和自动清理都保留全部存档。
+只读信息在 `/strata detail` 里：模式及其来源、窗口及其来源（服务商报告或 1M 默认值）、本会话和全部会话的存档大小、存档位置、官方摘要触发线。`/strata purge ended` 清理已结束会话的存档（不含本会话、本进程里打开的会话、另一个仍在运行的 DSH 正在写的会话，以及 DSH 里已归档的会话），需要再发 `/strata purge ended confirm` 确认。要连已归档的会话一起清理，先发 `/strata purge ended archived`，再发 `/strata purge ended archived confirm`。读不到 DSH 归档状态时（没有会话归档功能的 profile，例如 TUI），普通的 `purge ended` 保留全部存档。设了保留天数后，到期的存档不论会话是否归档都会自动清理。
 
 ## 配置
 
