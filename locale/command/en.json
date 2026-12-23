@@ -150,7 +150,11 @@
     "ruleGrowth": "; after one lands, the next waits until about {step} more can be folded, or usage passes {forced} (the force line, a fallback)",
     "scaleNote": " (converted at ×{scale})",
     "scaleNoteRange": " (converted at ×{from}–×{to})",
-    "reset": "Notice: settings may have been reset"
+    "reset": "Notice: settings may have been reset",
+    "followBlocked": "Notice: session files are gone, archives kept",
+    "followBlockedBody": "{n} sessions' files are gone from disk at once; their archives were not deleted (too many vanished together, so they are kept to be safe).",
+    "followBlockedFirst": "Preferred: delete these folders in the archive folder {dir}: {list}",
+    "followBlockedAlt": "Alternative: /strata purge ended, which clears the archives of every ended session (except archived ones), not only these."
   },
   "purgeEnded": {
     "warning": "/strata purge ended deletes the local archives of ended sessions: {sessions} session(s), {mb} MB (not this session, sessions open in this process, sessions another running DSH is writing, or sessions archived in DSH). This cannot be undone: if you reopen those sessions, their folds and cards can no longer be restored from the archive (DSH's session log still holds the original events).",

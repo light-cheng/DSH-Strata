@@ -150,7 +150,11 @@
     "ruleGrowth": "；整理过一次后，要等可折叠内容再增长约 {step}，或占用超过 {forced}（强制线，兜底），才再整理",
     "scaleNote": "（按 ×{scale} 换算）",
     "scaleNoteRange": "（按 ×{from}–×{to} 换算）",
-    "reset": "提醒：设置可能被重置"
+    "reset": "提醒：设置可能被重置",
+    "followBlocked": "注意：会话文件不见了，存档没有删",
+    "followBlockedBody": "{n} 个会话的文件不见了，同时消失的太多，为防误删，存档没有删。",
+    "followBlockedFirst": "首选：在存档目录 {dir} 里删掉这些文件夹：{list}",
+    "followBlockedAlt": "备选：/strata purge ended，它会清理全部已结束会话的存档（已归档的除外），不只是这几个。"
   },
   "purgeEnded": {
     "warning": "/strata purge ended 会删除已结束会话的本地存档：{sessions} 个会话，{mb} MB（不含本会话、本进程里打开的会话、另一个仍在运行的 DSH 正在写的会话，以及 DSH 里已归档的会话），且无法撤销。之后再打开这些会话，它们的折叠和卡片原文无法从存档还原（DSH 会话日志里仍有原始事件）。",

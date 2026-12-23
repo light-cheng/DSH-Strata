@@ -196,7 +196,7 @@ DeepSeek 的缓存按前缀命中。规则只有一句：**改动点越靠后，
   - `cut-*.txt`：L1 切掉的那一段（包括用户和助手的原话）；
   - `fold-<id>.json`：L2 的块，包括范围、摘要、吞掉的卡片指针、原事件 seq 列表；
   - 目录 0700、文件 0600、总上限可选（默认不设；设了 `STRATA_SHADOW_MAX_MB` 或设置页的总量上限时，从最旧的已结束会话开始删原文文件；当前会话、其他运行中的会话、DSH 里已归档的会话、所有会话的 `fold-f*.json` 和 `cards.json` 不删；只剩这些时照常写入并警告。归属以会话目录名为准，文件首行不能覆盖；存档根目录下的平铺旧文件按首行判断，已归档会话和当前会话的不删，认不出归属的在设置页上限下保留、环境变量上限下照删。读不到归档状态时：设置页的上限不删任何已结束会话的原文，只警告；环境变量的上限在没有 registry（TUI、headless）时按旧规则删（TUI 与桌面版共用存档目录时可能删掉已归档会话的原文），有 registry 但读取出错时全部保留并警告。环境变量写 `0` 表示不设上限并优先于设置页，空值、负数、非数字当作没设。上限为 0 时 `rotateShadow` 直接返回、不扫描。0.5.5 及以前默认 128MB）。
-  - 跟随删除（`lib/follow.js`）：DSH 0.3 没有删除会话的 API 或事件。存档写入时，用 `sessionPersistence.stat(id).location`（JSONL 后端给出 `{kind:'jsonl', path}`）和 `config.root` 确认会话文件，确认后写 `source.json`。gate 的 upkeep 只看记录的根目录与当前一致的存档。会话缺失时先记 `missing-since`，24 小时后复查仍缺失才走 `purgeSessions` 删除。根目录缺失、不可读、为空或出现 I/O 错误时全部保留。大量消失保护：超过 3 个，或 2–3 个且超过 20%，整批不删。SQLite 后端或本进程没确认过根目录时不启用。
+  - 跟随删除（`lib/follow.js`）：DSH 0.3 没有删除会话的 API 或事件。存档写入时，用 `sessionPersistence.stat(id).location`（JSONL 后端给出 `{kind:'jsonl', path}`）和 `config.root` 确认会话文件，确认后写 `source.json`。gate 的 upkeep 只看记录的根目录与当前一致的存档。会话缺失时先记 `missing-since`，24 小时后复查仍缺失才走 `purgeSessions` 删除。根目录缺失、不可读、为空或出现 I/O 错误时全部保留。大量消失保护：超过 3 个，或 2–3 个且超过 20%，整批不删，日志和 `/strata detail` 提示（首选删列出的文件夹，`purge ended` 为备选且会清理全部已结束会话），直到某次有效检查不再拦截。SQLite 后端或本进程没确认过根目录时不启用。
   - 会话日志里的 `shadowedSeqs` 是第二份来源：存档被删了，也能从 DSH 日志里取回原文。
 - **工具**（参考 billion-context 的名字和语义，方便模型迁移）：
   - `compress({ content })`：同 billion-context 的单字符串格式，引用 id 用 DSH 的事件 seq，映射成短 id（如 `s01234`）；
