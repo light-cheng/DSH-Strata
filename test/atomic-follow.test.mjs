@@ -17,6 +17,7 @@ const HOUR = 3_600_000;
 const T0 = Date.UTC(2026, 11, 1);
 const RECORD = /^(?:source\.json|missing\.json|\.follow-state\.json)$/;
 const failure = (code) => Object.assign(new Error(code), { code });
+const original = (id) => `# strata-session ${id}\noriginal`;
 let n = 0;
 
 function world() {
@@ -40,7 +41,7 @@ function world() {
     async add(id) {
       w.up(id);
       mkdirSync(w.dir(id), { recursive: true });
-      writeFileSync(w.text(id), "original");
+      writeFileSync(w.text(id), original(id));
       return recordSessionSource(w.ctx, id, w.dir(id));
     },
   };
@@ -83,7 +84,7 @@ async function everyRecord(w) {
   await w.add("stay");
   await w.add("gone");
   await w.add("twice");
-  claimSourceFolder("tw.ice", w.dir("twice"));
+  claimSourceFolder("twice", w.dir("twice"), join(w.root, "..", "elsewhere"));
   w.down("gone");
   await w.look(T0);
   const timer = w.json("gone", "missing.json");
@@ -135,7 +136,7 @@ test("replace refused: claims, conflicts, look numbers, timers and cancellations
   await withFs(refuseRename, async () => {
     mkdirSync(w.dir("new"));
     assert.equal(claimSourceFolder("new", w.dir("new"), w.root), "ok");
-    claimSourceFolder("tw.ice", w.dir("twice"));
+    claimSourceFolder("twice", w.dir("twice"), join(w.root, "..", "elsewhere"));
     w.down("gone");
     await w.look(T0);
   });
@@ -260,7 +261,7 @@ for (const [name, change] of Object.entries({
     } }, () => w.look(T0 + 25 * HOUR));
     assert.ok(done, "the delete had begun");
     assert.equal(report.deleted, 0);
-    assert.equal(readFileSync(w.text("gone"), "utf8"), "original");
+    assert.equal(readFileSync(w.text("gone"), "utf8"), original("gone"));
     w.down("gone");
     await w.look(T0 + 26 * HOUR);
     assert.equal((await w.look(T0 + 48 * HOUR)).deleted, 0, "nothing counted before the delete that was called off");
@@ -629,8 +630,8 @@ test("a claim is created only where there is none, with and without hard links",
         fs.appendFileSync(join(dir, "source.json"), JSON.stringify({ v: 1, sessionId: `r.${id}`, root: w.root, pending: true }));
       }
       return real(...args);
-    } }, () => assert.equal(claimSourceFolder(id, dir, w.root), "conflict"));
-    assert.deepEqual(w.json(id, "source.json"), { v: 1, conflict: true });
+    } }, () => assert.equal(claimSourceFolder(id, dir, w.root), "other"));
+    assert.equal(w.json(id, "source.json").sessionId, `r.${id}`, "left as it is");
   }
   assert.deepEqual(temps(w), []);
 });
@@ -641,7 +642,9 @@ test("the engine takes its own replaced source.json for its own: claimed and rec
   try {
     const { default: Engine } = await import("../index.js");
     const { fakeContext } = await import("./helpers/fake-dsh.mjs");
-    const engine = new Engine(fakeContext({ services: { sessionPersistence: w.ctx.sessionPersistence } }), {});
+    const events = [];
+    const sessions = { get: () => ({ snapshotEvents: () => events }) };
+    const engine = new Engine(fakeContext({ services: { sessions, sessionPersistence: w.ctx.sessionPersistence } }), {});
     const file = join(w.dir("busy"), "source.json");
     let lookups = 0;
     const stat = w.ctx.sessionPersistence.stat;
@@ -655,6 +658,7 @@ test("the engine takes its own replaced source.json for its own: claimed and rec
       return real(from, to);
     };
     const save = async (i) => {
+      events.push({ type: "tool/call", data: { callId: `t-${i}`, name: "bash", arguments: "{}" } });
       engine.captureOne({ id: "busy" }, { type: "tool/result", data: { message: { toolCallId: `t-${i}`, content: `text ${i}` }, turn: 1 } });
       engine.ensureArchiveDir("busy");
       await new Promise((r) => setTimeout(r, 2));

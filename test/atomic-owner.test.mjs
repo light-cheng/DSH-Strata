@@ -106,7 +106,7 @@ async function world(owner, { ownerAge = 0, fileAge = 0, fresh = [] } = {}) {
   mkdirSync(join(sessionsRoot, "other"), { recursive: true });
   writeFileSync(log, "{}\n");
   const cut = join(archive, CUT);
-  writeFileSync(cut, "original text ".repeat(100));
+  writeFileSync(cut, `# strata-session sess-x\n${"original text ".repeat(100)}`);
   const ctx = fakeContext({
     services: {
       workspaceRegistry: { archivedSessionIds: [] },
