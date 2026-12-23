@@ -684,12 +684,13 @@ window.__ModuleLoader__.load({
       midTurnCurrent: false,
       archiveDir: '',
       archiveMaxMB: 1024,
+      archiveCapMB: 0,
       archiveKeepDays: 0,
       dockDetails: false,
       takeOverChatPreset: false,
     }
     const FIELDS = Object.keys(DEFAULTS)
-    const NUMBERS = ['autoFoldPct', 'autoFoldForcePct', 'autoFoldTargetPct', 'protectedTailPct', 'archiveMaxMB', 'archiveKeepDays']
+    const NUMBERS = ['autoFoldPct', 'autoFoldForcePct', 'autoFoldTargetPct', 'protectedTailPct', 'archiveMaxMB', 'archiveCapMB', 'archiveKeepDays']
 
     const settingsEn = {
       title: 'Strata settings',
@@ -729,9 +730,11 @@ window.__ModuleLoader__.load({
       archiveDirHint: 'Empty = <DSH home>/strata. Applies to new sessions; open sessions keep their folder.',
       archiveDirPlaceholder: '<DSH home>/strata',
       archiveMaxMB: 'Size warning (MB)',
-      archiveMaxMBHint: 'Warn in the log and /strata detail when all archives together exceed this. The warning deletes nothing. A separate cap (STRATA_SHADOW_MAX_MB, default 128 MB) removes the oldest full-text files of ended sessions; the current session and fold records are never removed. 0 = never warn. Applies immediately.',
+      archiveMaxMBHint: 'Warn in the log and /strata detail when all archives together exceed this (default 1024 MB). The warning deletes nothing. 0 = never warn. Applies immediately.',
+      archiveCapMB: 'Size cap (MB)',
+      archiveCapMBHint: '0 = no cap (default): archives are kept. Above 0, when all archives together exceed it, the oldest full-text files of ended sessions are deleted; the current session, sessions archived in DSH and fold records are never removed. STRATA_SHADOW_MAX_MB wins over this. Applies immediately.',
       archiveKeepDays: 'Delete archives of ended sessions after (days)',
-      archiveKeepDaysHint: '0 = never (default). Above 0, archives of sessions unused for that long are deleted automatically; folds in those sessions then cannot be restored. /strata purge ended cleans up by hand. Applies immediately.',
+      archiveKeepDaysHint: '0 = never (default). Above 0, archives of sessions unused for that long are deleted automatically; folds in those sessions then cannot be restored. Sessions archived in DSH are cleaned up too once they expire. /strata purge ended cleans up by hand (it keeps archived sessions unless asked). Applies immediately.',
       save: 'Save settings',
       saving: 'Saving…',
       saved: 'Saved',
@@ -795,9 +798,11 @@ window.__ModuleLoader__.load({
       archiveDirHint: '留空 = <DSH 主目录>/strata。对新会话生效；已打开的会话继续用原来的文件夹。',
       archiveDirPlaceholder: '<DSH 主目录>/strata',
       archiveMaxMB: '大小提醒上限（MB）',
-      archiveMaxMBHint: '所有存档加起来超过这个值时，在日志和 /strata detail 里提醒。这个提醒不删文件。另有总量上限（STRATA_SHADOW_MAX_MB，默认 128 MB），超过时删已结束会话里最旧的原文文件，当前会话和折叠记录不删。0 = 不提醒。立即生效。',
+      archiveMaxMBHint: '所有存档加起来超过这个值时，在日志和 /strata detail 里提醒（默认 1024 MB）。这个提醒不删文件。0 = 不提醒。立即生效。',
+      archiveCapMB: '总量上限（MB）',
+      archiveCapMBHint: '0 = 不设上限（默认），存档一直保留。大于 0 时，所有存档加起来超过这个值，会删已结束会话里最旧的原文文件；当前会话、DSH 里已归档的会话和折叠记录不删。环境变量 STRATA_SHADOW_MAX_MB 优先。立即生效。',
       archiveKeepDays: '已结束会话的存档保留天数',
-      archiveKeepDaysHint: '0 = 永不删除（默认）。大于 0 时，超过这么多天没用过的会话存档会被自动删除，之后这些会话里的折叠无法再还原。手动清理用 /strata purge ended。立即生效。',
+      archiveKeepDaysHint: '0 = 永不删除（默认）。大于 0 时，超过这么多天没用过的会话存档会被自动删除，之后这些会话里的折叠无法再还原。DSH 里已归档的会话到期也会清理。手动清理用 /strata purge ended（默认保留已归档会话）。立即生效。',
       save: '保存设置',
       saving: '正在保存…',
       saved: '已保存',
@@ -1082,7 +1087,7 @@ window.__ModuleLoader__.load({
           { className: 'strata-card strata-section' },
           h('h4', { className: 'strata-section-title' }, t('archive')),
           h(SField, { label: t('archiveDir'), hint: t('archiveDirHint') }, h('input', { className: 'strata-input', type: 'text', value: draft.archiveDir, placeholder: t('archiveDirPlaceholder'), disabled: !writable, onChange: (event) => set('archiveDir')(event.target.value) })),
-          h('div', { className: 'strata-grid' }, number('archiveMaxMB'), number('archiveKeepDays')),
+          h('div', { className: 'strata-grid' }, number('archiveMaxMB'), number('archiveCapMB'), number('archiveKeepDays')),
         ),
         h(FamilyCard, { t, rows: family }),
         h(

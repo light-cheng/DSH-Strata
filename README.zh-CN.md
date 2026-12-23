@@ -139,14 +139,15 @@ DSH 插件页里 Strata 分层上下文的详情下面有 **Strata 设置**（We
 | 自动折叠 | 开 | 提醒没有回应时，Strata 自己把最早的内容折成摘要 |
 | 提醒模型折叠 | 开 | 环境变量 `STRATA_NUDGE=off` 也能关掉 |
 | 存档位置 | `<DSH_HOME>/strata` | 对新会话生效；已打开的会话继续用原来的文件夹 |
-| 存档大小提醒上限 | 1024 MB | 超过时在日志和 `/strata detail` 里提醒；提醒本身不删文件（`STRATA_SHADOW_MAX_MB` 的轮换是另一回事） |
-| 已结束会话的存档保留天数 | 0 天（从不删除） | 大于 0 时，超过这么多天没用过的会话存档会被自动删除 |
+| 存档大小提醒上限 | 1024 MB | 超过时在日志和 `/strata detail` 里提醒；提醒本身不删文件 |
+| 存档总量上限 | 0（不设上限） | 大于 0 时，所有存档加起来超过它，会删已结束会话里最旧的原文文件；当前会话、DSH 里已归档的会话和折叠记录不删。旧版本留下的平铺文件按首行判断归属，认不出归属的保留。读不到归档状态时（例如 TUI），已结束会话的原文一律不删，照常写入并警告。`STRATA_SHADOW_MAX_MB` / `_BYTES` 优先，设成 `0` 也优先 |
+| 已结束会话的存档保留天数 | 0 天（从不删除） | 大于 0 时，超过这么多天没用过的会话存档会被自动删除，DSH 里已归档的会话也一样 |
 
 **恢复默认** 会清掉设置页上的全部值。这些值存在 profile 的 `cordis.patch.yml` 里 `strata-gate` 这个 id 下，所以 headless、TUI 等 profile 也可以直接在那里写（例如 `mode: quality`）。内部参数（缓存价格比、升级系数、最小批量、L1 上限）仍然只用环境变量。
 
 **小窗口自动下调。** DSH 官方摘要（L∞）的触发线是 min(0.8 × 窗口, 窗口 − maxTokens − 65536)。窗口小于约 204K 时，这条线会低于预设的线，Strata 就永远赶不上在它之前折叠。这时 Strata 把自动折叠线和强制折叠线降到它下面 5 个百分点（目标不变，自定义值也会下调）；`/strata detail` 里会显示，例如 `官方摘要触发线 约 118.1K（59%）；已按窗口下调到 54%`。1M 窗口不受影响。
 
-只读信息在 `/strata detail` 里：模式及其来源、窗口及其来源（服务商报告或 1M 默认值）、本会话和全部会话的存档大小、存档位置、官方摘要触发线。`/strata purge ended` 清理已结束会话的存档（不含本会话、本进程里打开的会话和另一个仍在运行的 DSH 正在写的会话），需要再发 `/strata purge ended confirm` 确认。
+只读信息在 `/strata detail` 里：模式及其来源、窗口及其来源（服务商报告或 1M 默认值）、本会话和全部会话的存档大小、存档位置、官方摘要触发线。`/strata purge ended` 清理已结束会话的存档（不含本会话、本进程里打开的会话、另一个仍在运行的 DSH 正在写的会话，以及 DSH 里已归档的会话），需要再发 `/strata purge ended confirm` 确认。要连已归档的会话一起清理，先发 `/strata purge ended archived`，再发 `/strata purge ended archived confirm`。读不到 DSH 归档状态时（没有会话归档功能的 profile，例如 TUI），普通的 `purge ended` 保留全部存档。purge 命令只接受上面这几种写法，多了或写错参数只显示用法，不删任何东西。设了保留天数后，到期的存档不论会话是否归档都会自动清理。
 
 ## 配置
 
@@ -180,7 +181,7 @@ DSH 插件页里 Strata 分层上下文的详情下面有 **Strata 设置**（We
 | `STRATA_SHADOW_DIR` | `<DSH_HOME>/strata` | 存档根目录（设置页：存档位置） |
 | `STRATA_ARCHIVE_MAX_MB` | 1024 | 所有存档加起来超过这个值时提醒；`0` 不提醒；提醒本身不删文件 |
 | `STRATA_ARCHIVE_KEEP_DAYS` | 0 | 删除超过这么多天没用过的已结束会话的存档；`0` 从不删除 |
-| `STRATA_SHADOW_MAX_MB` | 128 | 存档上限。超过时删已结束会话里最旧的原文文件；当前会话、其他正在运行的 DSH 打开的会话、所有会话的折叠记录和卡片列表都不删。只剩这些时照常写入并记一条警告 |
+| `STRATA_SHADOW_MAX_MB` | 不设（无上限） | 存档上限，优先于设置页的总量上限（`STRATA_SHADOW_MAX_BYTES` 又优先于它）。明确写 `0` 表示不设上限，同样优先（`STRATA_SHADOW_MAX_BYTES=0` 优先于 `_MB`，两者都优先于设置页）；空值、负数、非数字当作没设。超过时删已结束会话里最旧的原文文件；当前会话、其他正在运行的 DSH 打开的会话、DSH 里已归档的会话、所有会话的折叠记录和卡片列表都不删。只剩这些时照常写入并记一条警告。旧版本留下的平铺文件按首行（`# strata-session …`）判断归属，没有首行的照旧删。读不到归档状态时分两种：完全没有 registry（TUI、headless），无法识别已归档会话，按旧规则删，**TUI 和桌面版共用存档目录时，TUI 可能删掉已归档会话的原文**；DSH 有 registry 但读取出错，已结束会话的原文全部保留，照常写入并警告。0.5.5 及以前默认是 128 MB |
 | `STRATA_IGNORE_CONFLICTS` | 不设 | 设为 `1` 跳过接管检查（不建议） |
 
 引擎行的压缩阈值（`thresholdRatio` 0.8、`headroomTokens` 65536、`retainTokens` 8192）可以在 profile 的 `cordis.patch.yml` 里按 `compaction-strata` 这个 id 覆盖。
@@ -211,7 +212,7 @@ npm run check
 
 ## 隐私与数据
 
-- 原文写在 `<DSH_HOME>/strata/<会话>/`（默认 `~/.dsh/strata/`），目录权限 `0700`，文件 `0600`，默认总量上限 128 MB。
+- 原文写在 `<DSH_HOME>/strata/<会话>/`（默认 `~/.dsh/strata/`），目录权限 `0700`，文件 `0600`。不设上限就不会因为总量删文件；总量超过 1 GB 时在日志和 `/strata detail` 里提醒。
 - 所有内容都留在本机。Strata 自己不发网络请求，也不额外调用模型；折叠摘要由会话里的模型通过普通工具调用写出。
 - 浮标读取的是 DSH 自己 Web 服务上的 `GET /dsh-strata/gui/status?session=…`，经过和其他 DSH 接口相同的访问校验；只返回 token 数和事件类型，不含消息原文和存档路径。唯一的例外是设置被重置的提醒（见「排错」），它会写出 profile 目录里 `cordis.patch.yml.bak-*` 的路径。
 - 设置重置检查会写 `<DSH_HOME>/strata/.state/settings-<profile>.json`：你改过的设置项的名字（不含值）、记录时间，以及发现重置后备份文件的路径和时间。

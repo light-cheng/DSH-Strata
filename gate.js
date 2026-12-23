@@ -259,9 +259,11 @@ const DAY = 24 * 60 * 60 * 1000;
 const UPKEEP_MS = 6 * 60 * 60 * 1000;
 
 /**
- * Archive upkeep: warn above the size cap (never deletes for it), and with
- * archiveKeepDays > 0 (off by default) delete archives of ended sessions
- * untouched for that many days.
+ * Archive upkeep: warn above the size warning line (never deletes for it), and
+ * with archiveKeepDays > 0 (off by default) delete archives of ended sessions
+ * untouched for that many days. Sessions archived in DSH expire like any other:
+ * the user who sets keep-days asked for it (only `/strata purge ended` keeps
+ * archived sessions).
  */
 export function archiveUpkeep(settings = readSettings(), logger = undefined, now = Date.now()) {
   const root = archiveRootFor(settings);

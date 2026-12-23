@@ -6,7 +6,7 @@ import { CompactionId, compactCheckpointSource, toolPairingBalancedAfter, toolPa
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import { archiveId, attachBackupHint, backgroundJobId, backupClaimOk, buildCard, chooseKeptSpan, collectJobs, indexToolCalls, jobCutDecision, keptToolRounds, messageText, planMessages, RAIL_TOKENS, readResultLabel, reservedCutEnd, shadowSections, takeLocalCut, withoutFullBackupClaim } from "./plan.js";
 import { captureToolResult, rawExcerptText, repairToolResult, restoreToolText, runPruneAfterCapture, verifiedRaw } from "./raw.js";
-import { rotateShadow, sessionDir, shadowFileBody, shadowMaxBytes } from "./shadow.js";
+import { envCapSet, rotateShadow, sessionDir, shadowFileBody, shadowMaxBytes } from "./shadow.js";
 import { buildSendLess, decideThunder } from "./thunder.js";
 import { indexToolCallsFrom } from "./plan.js";
 import { l1MayCut, stratumOf, stratumTag } from "./lib/stratum.js";
@@ -17,6 +17,7 @@ import { isCancellation, markBusy, recordActivityError, recordActivityRejection,
 import { estimateFold, isRejection, kTokens, landingGate, StrataRejection } from "./lib/economics.js";
 import { archiveRootFor, recordCard, slashPath } from "./lib/archive.js";
 import { readSettings } from "./lib/settings.js";
+import { readArchiveState } from "./lib/retention.js";
 import { scheduleScrub } from "./lib/scrub.js";
 import { foreignAgent } from "./lib/agent-scope.js";
 
@@ -1124,15 +1125,29 @@ export default class StrataEngine extends BasicCompactionEngine {
     writeFileSync(join(dir, "owner"), String(process.pid), { mode: 0o600 });
     const body = shadowFileBody(warnKey, shadowBody(messages));
     const incoming = Buffer.byteLength(body);
-    const cap = shadowMaxBytes();
-    const rotation = rotateShadow({
-      dir: shadow,
-      incomingBytes: incoming,
-      protectPath: file,
-      protectPaths,
-      sessionKey: warnKey,
-      cap,
-    });
+    // No cap unless STRATA_SHADOW_MAX_BYTES / _MB or the settings page sets one.
+    const cap = shadowMaxBytes(process.env, readSettings().archiveCapMB);
+    // Sessions archived in DSH keep their archives under a cap too. When the
+    // archive state is unknown: a settings-page cap deletes no ended full
+    // text; an env cap keeps the old rotation only when there is no registry
+    // at all (TUI, headless), and deletes nothing when a registry exists but
+    // cannot be read. Flat legacy files with no owner line are kept under a
+    // settings-page cap and rotated under an env cap.
+    const archived = cap > 0 ? readArchiveState(this.ctx) : null;
+    const capFromEnv = envCapSet(process.env);
+    const rotation = cap > 0
+      ? rotateShadow({
+        dir: shadow,
+        incomingBytes: incoming,
+        protectPath: file,
+        protectPaths,
+        sessionKey: warnKey,
+        cap,
+        keepSession: (key) => archived.ids.has(key),
+        keepEnded: !archived.known && (archived.reason === "unreadable" || !capFromEnv),
+        keepUnowned: !capFromEnv,
+      })
+      : { ok: true, deleted: 0, freed: 0, used: 0, cap: 0, oversize: false, overCap: false, failed: false };
     if (!rotation.ok) {
       this.warnShadowFull(warnKey, shadow, rotation.used, cap);
       if (required) throw new Error("strata: shadow backup is full; leaving the span");
