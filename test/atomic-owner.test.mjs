@@ -90,6 +90,7 @@ async function world(owner, { ownerAge = 0, fileAge = 0, fresh = [] } = {}) {
   const ctx = fakeContext({
     services: {
       workspaceRegistry: { archivedSessionIds: [] },
+      sessions: { get: () => undefined },
       sessionPersistence: { config: { root: sessionsRoot }, async stat() { return existsSync(log) ? { location: { kind: "jsonl", path: log } } : undefined; } },
     },
   });
@@ -110,6 +111,12 @@ function purge(w, words) {
   return runCommand(layer, fakeAgent(new FakeSession({ id: "mine" })), words, { language: "en" });
 }
 
+/** A timer that is already due (and its look number), so the next look may delete. */
+function dueTimer(w) {
+  writeFileSync(join(w.archiveRoot, ".follow-state.json"), JSON.stringify({ v: 2, seq: 1, invalidSeq: 0, roots: {}, profiles: {}, folders: {} }));
+  writeFileSync(join(w.archive, "missing.json"), JSON.stringify({ v: 2, since: 1, accrued: 30 * DAY, lastSeen: Date.now() - 1000, seenSeq: 1, startSeq: 1, mass: false }));
+}
+
 const CLEANUPS = {
   "size-cap rotation": (w) => rotateShadow({ dir: w.archiveRoot, incomingBytes: 10, protectPath: "", sessionKey: "mine", cap: 100 }),
   // Next to no wait, looked at a minute later (Windows file times can run ahead
@@ -119,8 +126,7 @@ const CLEANUPS = {
   "purge ended archived": (w) => purge(w, "purge ended archived confirm"),
   "follow deleted": async (w) => {
     rmSync(join(w.log, ".."), { recursive: true, force: true });
-    // A timer that is already due, so this one look may delete.
-    writeFileSync(join(w.archive, "missing.json"), JSON.stringify({ v: 1, since: 1, accrued: 30 * DAY, lastSeen: 1, mass: false }));
+    dueTimer(w);
     await followDeletedSessions(w.ctx, w.archiveRoot, { now: Date.now() });
   },
 };
@@ -169,7 +175,7 @@ for (const [cleanup, run] of Object.entries(CLEANUPS)) {
 test("follow deleted: the owner turning unreadable before the last look keeps the archive", async () => {
   const w = await world(DEAD);
   rmSync(join(w.log, ".."), { recursive: true, force: true });
-  writeFileSync(join(w.archive, "missing.json"), JSON.stringify({ v: 1, since: 1, accrued: 30 * DAY, lastSeen: 1, mass: false }));
+  dueTimer(w);
   const persistence = w.ctx.sessionPersistence;
   const stat = persistence.stat;
   persistence.stat = async (id) => {
@@ -179,6 +185,41 @@ test("follow deleted: the owner turning unreadable before the last look keeps th
   const report = await followDeletedSessions(w.ctx, w.archiveRoot, { now: Date.now() });
   assert.equal(report.deleted, 0);
   assert.equal(existsSync(w.cut), true);
+});
+
+test("follow deleted: a leftover owner is judged again right before the delete", async () => {
+  for (const back of [false, true]) {
+    const w = await world("", { ownerAge: 25 * HOUR, fileAge: 25 * HOUR });
+    rmSync(join(w.log, ".."), { recursive: true, force: true });
+    dueTimer(w);
+    const persistence = w.ctx.sessionPersistence;
+    const stat = persistence.stat;
+    persistence.stat = async (id) => {
+      if (back) writeFileSync(join(w.archive, "raw-0123456789abcdef.txt"), "the session is at work again");
+      return stat(id);
+    };
+    const report = await followDeletedSessions(w.ctx, w.archiveRoot, { now: Date.now() });
+    assert.equal(report.deleted, back ? 0 : 1);
+    assert.equal(existsSync(w.cut), back);
+  }
+});
+
+test("an owner whose process cannot be checked is in use for every cleanup, however old", async () => {
+  const real = process.kill;
+  for (const [cleanup, run] of Object.entries(CLEANUPS)) {
+    const w = await world(DEAD, { ownerAge: 9 * DAY, fileAge: 9 * DAY });
+    process.kill = (pid, signal) => {
+      if (pid === DEAD) throw Object.assign(new Error("EINVAL"), { code: "EINVAL" });
+      return real.call(process, pid, signal);
+    };
+    try {
+      assert.equal(ownerState(w.archive), "uncertain");
+      await run(w);
+    } finally {
+      process.kill = real;
+    }
+    assert.equal(existsSync(w.cut), true, cleanup);
+  }
 });
 
 test("ownerState: the four answers", async () => {
@@ -250,7 +291,7 @@ test("owner: written once, left alone while it is right, taken over and repaired
     engine.ensureArchiveDir("sess-write");
     assert.equal(readFileSync(file, "utf8"), `${process.pid}\n`);
   }
-  assert.deepEqual(fs.readdirSync(dir), ["owner"], "no temp files");
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["owner"], "no temp files");
 });
 
 test("owner: a rename that keeps failing falls back to writing in place", () => {
@@ -272,5 +313,5 @@ test("owner: a rename that keeps failing falls back to writing in place", () => 
   }
   assert.ok(tries > 1, "the rename was retried");
   assert.equal(readFileSync(file, "utf8"), `${process.pid}\n`);
-  assert.deepEqual(fs.readdirSync(join(file, "..")), ["owner"], "no temp files");
+  assert.deepEqual(fs.readdirSync(join(file, "..")).sort(), ["owner"], "no temp files");
 });

@@ -275,7 +275,7 @@ test("upkeep removes temp files of exited processes after an hour, nothing else"
     plant(join(dir, `missing.json.tmp-${DEAD}-0123abcd`), "x", 2 * HOUR),
     plant(join(dir, `raw-0123456789abcdef.txt.tmp-${DEAD}-0123abc`), "x", 2 * HOUR),
     plant(join(dir, `raw-0123456789abcdef.txt.meta.json.tmp-${DEAD}-0123abcd`), "x", 2 * HOUR),
-    plant(join(archive, `.follow-invalid.tmp-${DEAD}-0123abcd`), "x", 2 * HOUR),
+    plant(join(archive, `.follow-state.json.tmp-${DEAD}-0123abcd`), "x", 2 * HOUR),
     plant(join(stateDir(), `settings-default.json.tmp-${DEAD}-0123abcd`), "x", 2 * HOUR),
   ];
   const kept = [
@@ -284,6 +284,7 @@ test("upkeep removes temp files of exited processes after an hour, nothing else"
     plant(join(dir, `cards.json.tmp-${DEAD}-22222222`), "from the future", -2 * HOUR),
     plant(join(dir, `notes.txt.tmp-${DEAD}-0123abcd`), "not Strata's", 2 * HOUR),
     plant(join(dir, "cards.json.tmp-mine"), "not Strata's", 2 * HOUR),
+    plant(join(archive, ".follow-state.json"), "{}", 99 * HOUR),
     plant(join(dir, BAD), "backup", 99 * HOUR),
     plant(join(dir, "cut-1-0123abcd.txt"), "original", 99 * HOUR),
     plant(cards(dir), "{}", 99 * HOUR),
@@ -301,7 +302,23 @@ test("purge removes a session's temp files and index backup, and its folder", ()
   for (const name of ["cards.json", "owner", "source.json", "missing.json", "fold-f1.json", "raw-0123456789abcdef.txt"]) writeFileSync(join(dir, `${name}.tmp-${DEAD}-0123abcd`), "x");
   const removed = A.purgeSessions(A.listSessionArchives(archive));
   assert.equal(existsSync(dir), false, existsSync(dir) ? readdirSync(dir).join() : "");
-  assert.deepEqual(removed, { sessions: 1, files: 2, bytes: 2 }, "only archive files are counted");
+  assert.deepEqual(removed, { sessions: 1, files: 2, bytes: 2, incomplete: 0 }, "only archive files are counted");
+});
+
+test("purge: a temp file that cannot be removed is not an archive file left behind", async () => {
+  const archive = join(root, "purge-held");
+  const dir = join(archive, "sess-a");
+  const temp = join(dir, `missing.json.tmp-${DEAD}-0123abcd`);
+  plant(join(dir, "cut-1-0123abcd.txt"), "x", 2 * HOUR);
+  plant(temp, "x", 2 * HOUR);
+  const removed = await withFs({ unlinkSync: (real) => (path) => {
+    if (String(path) === temp) throw failure("EBUSY");
+    return real(path);
+  } }, () => A.purgeSessions([{ dir }]));
+  assert.deepEqual(removed, { sessions: 1, files: 1, bytes: 1, incomplete: 0 });
+  assert.deepEqual(readdirSync(dir), [`missing.json.tmp-${DEAD}-0123abcd`]);
+  A.sweepArchiveTemps(archive);
+  assert.deepEqual(readdirSync(dir), [], "upkeep gets it later");
 });
 
 test("purge confirm on this session drops entries still held in memory", async () => {
@@ -321,7 +338,7 @@ test("temp files and the index backup are never archive items", () => {
   writeFileSync(join(dir, "cut-1-0123abcd.txt"), "original");
   for (const name of ["cards.json", "raw-0123456789abcdef.txt", "fold-f1.json", "owner"]) writeFileSync(join(dir, `${name}.tmp-${DEAD}-0123abcd`), "x".repeat(1000));
   writeFileSync(join(dir, BAD), "x".repeat(1000));
-  writeFileSync(join(archive, `.follow-invalid.tmp-${DEAD}-0123abcd`), "1");
+  writeFileSync(join(archive, `.follow-state.json.tmp-${DEAD}-0123abcd`), "1");
   assert.deepEqual(A.listDocumentFiles(dir).map((file) => file.name), ["cut-1-0123abcd.txt"]);
   assert.deepEqual(listShadowEntries(archive).map((file) => file.name), ["cut-1-0123abcd.txt"]);
   assert.equal(A.archiveBytes(dir), 8);

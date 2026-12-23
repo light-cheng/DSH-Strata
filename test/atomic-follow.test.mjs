@@ -1,0 +1,309 @@
+// Follow-delete's own records (source.json, missing.json, .follow-state.json) are replaced whole. When the replace fails, whatever kept
+// an archive safe with in-place writes still does.
+import "./helpers/isolated-home.mjs";
+import assert from "node:assert/strict";
+import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { after, test } from "node:test";
+import { createWhole } from "../lib/atomic.js";
+import { claimSourceFolder, followDeletedSessions, readSource, recordSessionSource, resetFollowState } from "../lib/follow.js";
+
+const root = mkdtempSync(join(tmpdir(), "strata-follow-atomic-"));
+after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+
+const HOUR = 3_600_000;
+const T0 = Date.UTC(2026, 11, 1);
+const RECORD = /^(?:source\.json|missing\.json|\.follow-state\.json)$/;
+const failure = (code) => Object.assign(new Error(code), { code });
+let n = 0;
+
+function world() {
+  const base = join(root, `w${++n}`);
+  const sessions = join(base, "sessions");
+  const archiveRoot = join(base, "archive");
+  const log = (id) => join(sessions, "proj", id, "session.v3.jsonl");
+  const w = {
+    archiveRoot,
+    root: sessions,
+    dir: (id) => join(archiveRoot, id),
+    up: (id) => {
+      mkdirSync(join(log(id), ".."), { recursive: true });
+      writeFileSync(log(id), "{}\n");
+    },
+    down: (id) => rmSync(join(log(id), ".."), { recursive: true, force: true }),
+    ctx: { sessionPersistence: { config: { root: sessions }, stat: async (id) => (existsSync(log(id)) ? { location: { kind: "jsonl", path: log(id) } } : undefined) } },
+    look: (now) => followDeletedSessions(w.ctx, archiveRoot, { now }),
+    text: (id) => join(archiveRoot, id, "cut-1-0123abcd.txt"),
+    json: (...path) => JSON.parse(readFileSync(join(archiveRoot, ...path), "utf8")),
+    async add(id) {
+      w.up(id);
+      mkdirSync(w.dir(id), { recursive: true });
+      writeFileSync(w.text(id), "original");
+      return recordSessionSource(w.ctx, id, w.dir(id));
+    },
+  };
+  mkdirSync(archiveRoot, { recursive: true });
+  return w;
+}
+
+async function withFs(patch, fn) {
+  const real = Object.fromEntries(Object.keys(patch).map((key) => [key, fs[key]]));
+  for (const [key, make] of Object.entries(patch)) fs[key] = make(real[key]);
+  syncBuiltinESMExports();
+  try {
+    return await fn();
+  } finally {
+    Object.assign(fs, real);
+    syncBuiltinESMExports();
+  }
+}
+const refuseRename = { renameSync: () => () => {
+  throw failure("EBUSY");
+} };
+/** Nothing can be written: no temp file, no write in place. */
+const noWrites = {
+  openSync: () => () => {
+    throw failure("ENOSPC");
+  },
+  writeFileSync: () => () => {
+    throw failure("ENOSPC");
+  },
+};
+/** missing.json cannot be removed. */
+const heldTimer = { unlinkSync: (real) => (path) => {
+  if (basename(String(path)) === "missing.json" && existsSync(path)) throw failure("EBUSY");
+  return real(path);
+} };
+const temps = (w) => fs.readdirSync(w.archiveRoot, { recursive: true }).filter((name) => String(name).includes(".tmp-"));
+
+/** Every kind of record once: claim, source, conflict, look number, timer, cancellation. */
+async function everyRecord(w) {
+  await w.add("stay");
+  await w.add("gone");
+  await w.add("twice");
+  claimSourceFolder("tw.ice", w.dir("twice"));
+  w.down("gone");
+  await w.look(T0);
+  const timer = w.json("gone", "missing.json");
+  w.up("gone");
+  await withFs(heldTimer, () => w.look(T0 + HOUR));
+  return timer;
+}
+
+function checkRecords(w, timer) {
+  assert.equal(w.json("stay", "source.json").sessionId, "stay");
+  assert.deepEqual(w.json("twice", "source.json"), { v: 1, conflict: true });
+  assert.equal(timer.since, T0);
+  const state = w.json(".follow-state.json");
+  assert.equal(state.seq, 2);
+  assert.equal(state.folders.gone.cancel, 2);
+  assert.deepEqual(temps(w), []);
+}
+
+test("no record is ever written in place while it can be replaced", async () => {
+  const w = world();
+  const inPlace = [];
+  const replaced = new Set();
+  const created = [];
+  const timer = await withFs({
+    writeFileSync: (real) => (path, ...rest) => {
+      if (typeof path === "string" && RECORD.test(basename(path))) inPlace.push(basename(path));
+      return real(path, ...rest);
+    },
+    linkSync: (real) => (from, to) => {
+      created.push(basename(to));
+      return real(from, to);
+    },
+    renameSync: (real) => (from, to) => {
+      replaced.add(basename(to));
+      return real(from, to);
+    },
+  }, () => everyRecord(w));
+  checkRecords(w, timer);
+  assert.deepEqual(inPlace, []);
+  assert.deepEqual([...replaced].sort(), [".follow-state.json", "missing.json", "source.json"]);
+  assert.deepEqual(created, ["source.json", "source.json", "source.json"], "one claim per folder");
+});
+
+test("replace refused: claims, conflicts, look numbers, timers and cancellations are written in place", async () => {
+  const w = world();
+  await w.add("stay");
+  await w.add("gone");
+  await w.add("twice");
+  await withFs(refuseRename, async () => {
+    mkdirSync(w.dir("new"));
+    assert.equal(claimSourceFolder("new", w.dir("new"), w.root), "ok");
+    claimSourceFolder("tw.ice", w.dir("twice"));
+    w.down("gone");
+    await w.look(T0);
+  });
+  assert.deepEqual(w.json("new", "source.json"), { v: 1, sessionId: "new", root: w.root, pending: true });
+  const timer = w.json("gone", "missing.json");
+  w.up("gone");
+  await withFs({ ...refuseRename, ...heldTimer }, () => w.look(T0 + HOUR));
+  checkRecords(w, timer);
+  assert.equal(readSource(w.dir("twice")), null, "a conflict that cannot be replaced is still never followed");
+});
+
+test("replace refused for the full source: the claim stays, is not followed, and a later save records it", async () => {
+  const w = world();
+  const out = await withFs(refuseRename, () => w.add("sess"));
+  assert.equal(out.written, false);
+  assert.deepEqual(w.json("sess", "source.json"), { v: 1, sessionId: "sess", root: w.root, pending: true });
+  assert.equal(readSource(w.dir("sess")), null);
+  assert.deepEqual(temps(w), []);
+  assert.equal((await recordSessionSource(w.ctx, "sess", w.dir("sess"))).written, true);
+  assert.equal(readSource(w.dir("sess")).sessionId, "sess");
+});
+
+test("replace refused for a failed look: the time across it still does not count, also after a restart", async () => {
+  const w = world();
+  await w.add("stay");
+  await w.add("gone");
+  w.down("gone");
+  await w.look(T0);
+  const stat = w.ctx.sessionPersistence.stat;
+  w.ctx.sessionPersistence.stat = async () => {
+    throw failure("EIO");
+  };
+  assert.equal((await withFs(refuseRename, () => w.look(T0 + 12 * HOUR))).kept, "io-error");
+  w.ctx.sessionPersistence.stat = stat;
+  resetFollowState();
+  await recordSessionSource(w.ctx, "stay", w.dir("stay"));
+  await w.look(T0 + 25 * HOUR);
+  assert.equal(w.json("gone", "missing.json").accrued, 0);
+  assert.ok(existsSync(w.text("gone")));
+});
+
+test("nothing can be written: the look does not count, and an archive whose cancellation is lost is never deleted here", async () => {
+  const w = world();
+  await w.add("stay");
+  await w.add("gone");
+  w.down("gone");
+  await w.look(T0);
+  await w.look(T0 + 23 * HOUR);
+  const before = w.json("gone", "missing.json");
+  assert.equal((await withFs(noWrites, () => w.look(T0 + 25 * HOUR))).kept, "state-unwritable");
+  assert.ok(existsSync(w.text("gone")));
+  assert.deepEqual(w.json("gone", "missing.json"), before);
+  // Back on disk while neither the timer nor the state file can be touched.
+  w.up("gone");
+  await withFs({ ...noWrites, ...heldTimer }, () => recordSessionSource(w.ctx, "gone", w.dir("gone")));
+  assert.equal(w.json(".follow-state.json").folders.gone?.cancel, undefined);
+  w.down("gone");
+  await w.look(T0 + 26 * HOUR);
+  await w.look(T0 + 50 * HOUR);
+  assert.ok(existsSync(w.text("gone")), "never deleted by this process");
+  assert.deepEqual(temps(w), []);
+});
+
+test("temp files of killed writers neither count as archive files left nor keep the folder", async () => {
+  const w = world();
+  await w.add("stay");
+  await w.add("gone");
+  w.down("gone");
+  for (const name of ["source.json", "missing.json", "owner", "cards.json"]) writeFileSync(join(w.dir("gone"), `${name}.tmp-999999999-0123abcd`), "{");
+  await w.look(T0);
+  const report = await w.look(T0 + 25 * HOUR);
+  assert.equal(report.deleted, 1);
+  assert.deepEqual(readdirSync(w.archiveRoot).sort(), [".follow-state.json", "stay"]);
+});
+
+test("temp files and an index backup are not content for the 20% threshold", async () => {
+  const w = world();
+  for (let i = 0; i < 9; i += 1) await w.add(`stay${i}`);
+  await w.add("a");
+  await w.add("b");
+  for (let i = 0; i < 6; i += 1) {
+    await w.add(`husk${i}`);
+    rmSync(w.text(`husk${i}`));
+    writeFileSync(join(w.dir(`husk${i}`), "cards.json.tmp-999999999-0123abcd"), "{");
+    writeFileSync(join(w.dir(`husk${i}`), "cut-1-0123abcd.txt.tmp-999999999-0123abcd"), "x");
+    writeFileSync(join(w.dir(`husk${i}`), "cards.json.bad"), "{");
+  }
+  w.down("a");
+  w.down("b");
+  w.down("husk0");
+  w.down("husk1");
+  const report = await w.look(T0);
+  assert.equal(report.followed, 11, "9 kept and 2 gone; husks are not counted");
+  assert.equal(w.json("a", "missing.json").mass, false, "2 of 11 is under 20%, and only 2 with content are gone");
+  assert.equal(report.blocked, false);
+});
+
+// ------------------------------------------------------------------ claims
+
+test("a claim is created only where there is none, with and without hard links", async () => {
+  const w = world();
+  const noLinks = { linkSync: () => () => {
+    throw failure("ENOTSUP");
+  } };
+  for (const patch of [{}, noLinks]) {
+    const file = join(w.archiveRoot, `claim-${++n}`);
+    await withFs(patch, () => createWhole(file, "first"));
+    assert.equal(readFileSync(file, "utf8"), "first");
+    await withFs(patch, () => assert.throws(() => createWhole(file, "second"), { code: "EEXIST" }));
+    assert.equal(readFileSync(file, "utf8"), "first");
+    // Someone else gets there between our look and our write.
+    const id = `race-${n}`;
+    const dir = w.dir(id);
+    mkdirSync(dir);
+    let raced = false;
+    await withFs({ ...patch, openSync: (real) => (...args) => {
+      if (!raced) {
+        raced = true;
+        fs.closeSync(real(join(dir, "source.json"), "w"));
+        fs.appendFileSync(join(dir, "source.json"), JSON.stringify({ v: 1, sessionId: `r.${id}`, root: w.root, pending: true }));
+      }
+      return real(...args);
+    } }, () => assert.equal(claimSourceFolder(id, dir, w.root), "conflict"));
+    assert.deepEqual(w.json(id, "source.json"), { v: 1, conflict: true });
+  }
+  assert.deepEqual(temps(w), []);
+});
+
+test("the engine takes its own replaced source.json for its own: claimed and recorded once", async () => {
+  const w = world();
+  process.env.STRATA_SHADOW_DIR = w.archiveRoot;
+  try {
+    const { default: Engine } = await import("../index.js");
+    const { fakeContext } = await import("./helpers/fake-dsh.mjs");
+    const engine = new Engine(fakeContext({ services: { sessionPersistence: w.ctx.sessionPersistence } }), {});
+    const file = join(w.dir("busy"), "source.json");
+    let lookups = 0;
+    const stat = w.ctx.sessionPersistence.stat;
+    w.ctx.sessionPersistence.stat = async (id) => {
+      lookups += 1;
+      return stat(id);
+    };
+    const writes = [];
+    const count = (real) => (from, to) => {
+      if (String(to) === file) writes.push(to);
+      return real(from, to);
+    };
+    const save = async (i) => {
+      engine.captureOne({ id: "busy" }, { type: "tool/result", data: { message: { toolCallId: `t-${i}`, content: `text ${i}` }, turn: 1 } });
+      engine.ensureArchiveDir("busy");
+      await new Promise((r) => setTimeout(r, 2));
+    };
+    w.up("busy");
+    await withFs({ linkSync: count, renameSync: count }, async () => {
+      for (let i = 0; i < 20; i += 1) await save(i);
+      assert.equal(lookups, 1);
+      assert.equal(writes.length, 2, "the claim, then the full source");
+      const inode = fs.statSync(file).ino;
+      for (let i = 20; i < 30; i += 1) await save(i);
+      assert.equal(fs.statSync(file).ino, inode);
+      // Taken away by someone else: claimed and recorded again, once.
+      rmSync(file);
+      for (let i = 30; i < 40; i += 1) await save(i);
+      assert.equal(lookups, 2);
+      assert.equal(writes.length, 4);
+    });
+    assert.equal(readSource(w.dir("busy")).sessionId, "busy");
+  } finally {
+    delete process.env.STRATA_SHADOW_DIR;
+  }
+});
