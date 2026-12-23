@@ -66,7 +66,7 @@ function assertFollows(layer, agent, session, { window, model, maxTokens }, labe
   const expected = foldLines(layer.settings, { window, ...layer.routeOf(agent) });
   assert.deepEqual(layer.foldLines(agent), expected, `${label}: foldLines on the new window`);
   assert.equal(layer.snapshot(agent).window, window, `${label}: status window`);
-  assert.equal(layer.layout(session).capTokens, window * 0.1, `${label}: protected tail cap`);
+  assert.equal(layer.layout(session).tail.capTokens, window * 0.1, `${label}: protected tail cap`);
 }
 
 test("big → small window (1M → 200K): window, route, maxTokens and the fold lines follow the new model", async () => {
@@ -121,7 +121,7 @@ test("a failed lookup for the new model never keeps the old model's window; it f
   assert.notEqual(layer.windowOf(agent), 1_000_000, "windowOf right after the switch");
   assert.equal(await layer.resolveWindow(agent), FALLBACK, "falls back to settings.contextWindow");
   assert.equal(layer.windowOf(agent), FALLBACK);
-  assert.equal(layer.layout(session).capTokens, FALLBACK * 0.1);
+  assert.equal(layer.layout(session).tail.capTokens, FALLBACK * 0.1);
   assert.deepEqual(layer.state(agent).route, { provider: "p", model: "small" }, "the route is the new one even without a window");
   llm.failing.delete("small");
   assert.equal(await layer.resolveWindow(agent), 200_000, "the next call asks again");
