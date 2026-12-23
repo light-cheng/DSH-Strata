@@ -149,6 +149,16 @@ DSH's plugin page for Strata Context has a **Strata settings** section (Web / De
 
 Read-only figures live in `/strata detail`: mode and where it came from, window and its source (provider or the 1M fallback), this session's and all sessions' archive size, archive folder, and the official-summary line. `/strata purge ended` deletes the archives of ended sessions (not this one, not sessions open in this process or written by another running DSH, and not sessions archived in DSH) after a confirm step: `/strata purge ended confirm`. To include archived sessions, send `/strata purge ended archived`, then `/strata purge ended archived confirm`. Where DSH's archive state cannot be read (profiles without session archiving, such as the TUI), plain `purge ended` keeps every archive. Purge commands accept only these exact forms; anything else, extra words included, only shows usage and deletes nothing. Keep-days cleanup, once you set it, removes expired archives whether or not the session is archived.
 
+**Which archives count as in use.** Each session's archive folder has an `owner` file with the process id of the DSH that last wrote there. Every cleanup (size cap, keep days, `/strata purge ended`, archives following deleted sessions) goes by it:
+
+- That process is running: in use, never deleted by a cleanup. It has exited, or there is no `owner` file (older archives): not in use.
+- `owner` is empty or holds no process id: treated as in use. It becomes a leftover, and no longer protects the archive, only once `owner` and every other file in the folder (Strata's own missing-session timer aside) have been untouched for 24 hours.
+- `owner` cannot be read (no permission, locked by another program): treated as in use, with no time limit.
+
+To clear such an archive by hand, first make sure no DSH has that session open. Then delete the session's folder in the archive folder, or delete only its `owner` file and run `/strata purge ended`.
+
+A write that was cut off can leave a `<name>.tmp-<pid>-<hex>` file. Strata removes it once its process has exited and it is over an hour old. If a session's card index is found broken, it is kept as `cards.json.bad` and rebuilt from the session log as far as possible; cards and originals are not affected. Purging the archive removes both.
+
 **Archives follow sessions you delete.** DSH has no delete button: you delete a session's folder yourself or have a model do it. Strata notices and removes that session's archive, carefully:
 
 - Where a session lives comes from DSH (its configured session root and the session's own log file), never a guessed path. Each archive records it in `source.json` once DSH has located the file. Archives without that record (from 0.5.5 and earlier, until the session is used again: a new tool result or a fold records it) are never removed this way. The first save into an archive folder also notes the session id and the session root. If two session ids map to the same archive folder, or the same session is used under another root or folder, the archive is marked as a conflict and never followed.
