@@ -157,13 +157,13 @@ DSH's plugin page for Strata Context has a **Strata settings** section (Web / De
 
 Read-only figures live in `/strata detail`: mode and where it came from, window and its source (provider or the 1M fallback), this session's and all sessions' archive size, archive folder, and the official-summary line. `/strata purge ended` deletes the archives of ended sessions (not this one, not sessions open in this process or written by another running DSH, and not sessions archived in DSH) after a confirm step: `/strata purge ended confirm`. To include archived sessions, send `/strata purge ended archived`, then `/strata purge ended archived confirm`. Where DSH's archive state cannot be read (profiles without session archiving, such as the TUI), plain `purge ended` keeps every archive. Purge commands accept only these exact forms; anything else, extra words included, only shows usage and deletes nothing. Keep-days cleanup, once you set it, removes expired archives whether or not the session is archived.
 
-**Which archives count as in use.** Each session's archive folder has an `owner` file with the process id of the DSH that last wrote there. Every cleanup (size cap, keep days, `/strata purge ended`, archives following deleted sessions) goes by it:
+**Which archives count as in use.** Each session's archive folder has an `owner` file with the process id of the DSH that last opened or wrote to it. Every cleanup (size cap, keep days, `/strata purge ended`, archives following deleted sessions) goes by it:
 
 - That process is running: in use, never deleted by a cleanup. It has exited, or there is no `owner` file (older archives): not in use.
 - `owner` is empty or holds no process id: treated as in use. It becomes a leftover, and no longer protects the archive, only once `owner` and every other file in the folder (Strata's own records aside: `source.json`, `missing.json`, temp files and an index backup) have been untouched for 24 hours.
 - `owner` cannot be read (no permission, locked by another program), or the system cannot tell whether its process runs: treated as in use, with no time limit.
 
-If another DSH starts writing to a session just as its archive is being removed by keep days, `/strata purge ended` or following deleted sessions, the archive is kept and nothing just written is lost. While it checks, the cleanup renames the folder to `.purge-…` in the archive folder; one left behind by a crash is put back by the next cleanup or session.
+If another DSH starts writing to a session just as its archive is being removed by any of these cleanups, the archive is kept and nothing just written is lost. If the delete had already begun, it stops at that file and keeps the rest. While it checks, the cleanup renames the folder to `.purge-…` in the archive folder; one left behind by a crash is put back by the next cleanup or session.
 
 To clear such an archive by hand, first make sure no DSH has that session open. Then delete the session's folder in the archive folder, or delete only its `owner` file and run `/strata purge ended`.
 

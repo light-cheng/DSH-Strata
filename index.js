@@ -499,6 +499,13 @@ export default class StrataEngine extends BasicCompactionEngine {
       lastPrefixTokens: 0,
     };
     this.sessionState.set(key, state);
+    // In use from now on, not only from the first write: cleanups of other processes go by `owner`.
+    if (key !== DEFAULT_KEY) {
+      try {
+        const dir = this.archiveDir(key);
+        if (existsSync(dir)) claimOwner(dir);
+      } catch {}
+    }
     if (this.sessionState.size > MAX_TRACKED_SESSIONS) {
       for (const [oldKey, old] of this.sessionState) {
         if (this.sessionState.size <= MAX_TRACKED_SESSIONS) break;

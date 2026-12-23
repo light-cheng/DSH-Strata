@@ -1,5 +1,6 @@
 import { closeSync, openSync, readSync, readdirSync, statSync, unlinkSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { deleteFiles } from "./lib/aside.js";
 import { ROTATION_FILE } from "./lib/names.js";
 import { ownerState, pidAlive } from "./lib/owner.js";
 
@@ -145,7 +146,9 @@ export function listShadowEntries(dir, alive = pidAlive, now = Date.now()) {
  * Keep all archives under `cap` by deleting the oldest full-text files of
  * sessions that are not running: legacy flat files first, then ended
  * sessions. Never deleted: the current session's files, files of sessions
- * another process uses (lib/owner.js), `protectPath(s)`, and any session's fold
+ * another process uses (lib/owner.js; asked again right before the delete, with
+ * the folder aside, and before each file whether it is open again:
+ * lib/aside.js), `protectPath(s)`, and any session's fold
  * records and card list. When only those are left the write goes ahead over
  * the cap (`overCap`), because refusing it would drop the span's only copy.
  * `keepSession(key)` true also keeps a session's files (sessions archived in
@@ -192,27 +195,45 @@ export function rotateShadow({ dir, incomingBytes, protectPath, protectPaths = [
   let deleted = 0;
   let freed = 0;
   let failed = false;
-  for (const file of [...legacy, ...dead]) {
-    if (!oversize && used + incomingBytes <= low) break;
-    try {
-      unlink(file.path);
-    } catch (error) {
-      if (error?.code === "ENOENT") {
-        used -= file.size;
-        freed += file.size;
-        deleted += 1;
-        continue;
-      }
-      failed = true;
-      break;
-    }
+  const enough = (bytes) => !oversize && bytes + incomingBytes <= low;
+  const count = (file) => {
     used -= file.size;
     freed += file.size;
     deleted += 1;
-    if (file.name.startsWith("raw-")) {
-      try {
-        unlink(`${file.path}.meta.json`);
-      } catch {}
+  };
+  for (const file of legacy) {
+    if (enough(used)) break;
+    try {
+      unlink(file.path);
+    } catch (error) {
+      if (error?.code !== "ENOENT") {
+        failed = true;
+        break;
+      }
+    }
+    count(file);
+  }
+  // Oldest first, folder by folder; a session that turns out to be in use (or
+  // whose folder cannot be moved) is passed over and the next oldest go instead.
+  const inUse = (folder) => ownerState(folder, { alive }) !== "free";
+  let left = dead;
+  while (!failed && left.length && !enough(used)) {
+    const folders = new Map();
+    let after = used;
+    for (const file of left) {
+      if (enough(after)) break;
+      after -= file.size;
+      const folder = dirname(file.path);
+      folders.set(folder, [...(folders.get(folder) || []), file]);
+    }
+    for (const [folder, picked] of folders) {
+      const { state, gone } = deleteFiles(folder, picked, { inUse, unlink });
+      for (const file of picked) if (gone.has(file.name)) count(file);
+      if (state === "failed") {
+        failed = true;
+        break;
+      }
+      left = left.filter((file) => (state === "deleted" ? !picked.includes(file) : dirname(file.path) !== folder));
     }
   }
   const fits = used + incomingBytes <= cap;
