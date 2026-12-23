@@ -1,7 +1,7 @@
 import { closeSync, openSync, readSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { ROTATION_FILE } from "./lib/names.js";
-import { ownerOf, pidAlive } from "./lib/owner.js";
+import { ownerState, pidAlive } from "./lib/owner.js";
 
 const PLUGIN_NAME = ROTATION_FILE;
 const SESSION_MARK = /^# strata-session (\S+)/;
@@ -131,7 +131,7 @@ export function listShadowEntries(dir, alive = pidAlive, now = Date.now()) {
       continue;
     }
     if (!entry.isDirectory()) continue;
-    const live = ownerOf(path, { alive, now }).inUse;
+    const live = ownerState(path, { alive, now }) !== "free";
     for (const file of listPluginShadows(path)) {
       // The folder decides whose file it is; a text's first line never overrides it.
       entries.push({ ...file, legacy: false, live, sessionKey: entry.name });

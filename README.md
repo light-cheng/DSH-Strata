@@ -152,7 +152,7 @@ Read-only figures live in `/strata detail`: mode and where it came from, window 
 **Which archives count as in use.** Each session's archive folder has an `owner` file with the process id of the DSH that last wrote there. Every cleanup (size cap, keep days, `/strata purge ended`, archives following deleted sessions) goes by it:
 
 - That process is running: in use, never deleted by a cleanup. It has exited, or there is no `owner` file (older archives): not in use.
-- `owner` is empty or holds no process id: treated as in use. It becomes a leftover, and no longer protects the archive, only once `owner` and every other file in the folder (Strata's own missing-session timer aside) have been untouched for 24 hours.
+- `owner` is empty or holds no process id: treated as in use. It becomes a leftover, and no longer protects the archive, only once `owner` and every other file in the folder (Strata's own records aside: `source.json`, `missing.json`, temp files and an index backup) have been untouched for 24 hours.
 - `owner` cannot be read (no permission, locked by another program): treated as in use, with no time limit.
 
 To clear such an archive by hand, first make sure no DSH has that session open. Then delete the session's folder in the archive folder, or delete only its `owner` file and run `/strata purge ended`.

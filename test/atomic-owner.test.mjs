@@ -24,6 +24,7 @@ after(async () => {
 
 const { default: Engine } = await import("../index.js");
 const { rotateShadow } = await import("../shadow.js");
+const { ownerState } = await import("../lib/archive.js");
 const { archiveUpkeep } = await import("../gate.js");
 const { runCommand } = await import("../lib/command.js");
 const { followDeletedSessions, recordSessionSource } = await import("../lib/follow.js");
@@ -72,9 +73,9 @@ async function withReadError(file, code, fn) {
  * A session archive that every cleanup would delete if nobody uses it: DSH's
  * copy is gone, it is old, and it is over the cap.
  * @param {string | number | null} owner the owner file's text; null: no file
- * @param {{ ownerAge?: number, fileAge?: number }} age ms before now (negative: in the future)
+ * @param {{ ownerAge?: number, fileAge?: number, fresh?: string[] }} age ms before now (negative: in the future); fresh: files written just now
  */
-async function world(owner, { ownerAge = 0, fileAge = 0 } = {}) {
+async function world(owner, { ownerAge = 0, fileAge = 0, fresh = [] } = {}) {
   const dir = join(base, `w${++n}`);
   const archiveRoot = join(dir, "archive");
   const sessionsRoot = join(dir, "sessions");
@@ -99,6 +100,7 @@ async function world(owner, { ownerAge = 0, fileAge = 0 } = {}) {
     const at = (now - (name === "owner" ? ownerAge : fileAge)) / 1000;
     utimesSync(join(archive, name), at, at);
   }
+  for (const name of fresh) writeFileSync(join(archive, name), existsSync(join(archive, name)) ? readFileSync(join(archive, name)) : "{}");
   return { archiveRoot, archive, cut, log, ctx, now, ownerFile: join(archive, "owner") };
 }
 
@@ -134,6 +136,8 @@ const CASES = [
   ["a pid out of range", "99999999999999", {}, true],
   ["an empty file, 25 h old, with files 25 h old", "", { ownerAge: 25 * HOUR, fileAge: 25 * HOUR }, false],
   ["an invalid file, 25 h old, with files 25 h old", "?", { ownerAge: 25 * HOUR, fileAge: 25 * HOUR }, false],
+  ...["source.json", "missing.json", `cards.json.tmp-${DEAD}-0123abcd`, "cards.json.bad"].map((name) => [`an empty file, 25 h old, with only ${name} newer`, "", { ownerAge: 25 * HOUR, fileAge: 25 * HOUR, fresh: [name] }, false]),
+  ["an empty file, 25 h old, with a newer card index", "", { ownerAge: 25 * HOUR, fileAge: 25 * HOUR, fresh: ["cards.json"] }, true],
   ["an empty file, 25 h old, with a newer file", "", { ownerAge: 25 * HOUR, fileAge: HOUR }, true],
   ["a newer empty file with files 25 h old", "", { ownerAge: HOUR, fileAge: 25 * HOUR }, true],
   ["an empty file dated in the future", "", { ownerAge: -2 * HOUR, fileAge: 25 * HOUR }, true],
@@ -172,6 +176,14 @@ test("follow deleted: the owner turning unreadable before the last look keeps th
   const report = await followDeletedSessions(w.ctx, w.archiveRoot, { now: Date.now() });
   assert.equal(report.deleted, 0);
   assert.equal(existsSync(w.cut), true);
+});
+
+test("ownerState: the four answers", async () => {
+  for (const [owner, ages, state] of [[process.pid, {}, "here"], [process.ppid, {}, "elsewhere"], [DEAD, {}, "free"], [null, {}, "free"], ["", {}, "uncertain"], ["", { ownerAge: 25 * HOUR, fileAge: 25 * HOUR }, "free"]]) {
+    assert.equal(ownerState((await world(owner, ages)).archive), state);
+  }
+  const w = await world(DEAD);
+  assert.equal(await withReadError(w.ownerFile, "EACCES", () => ownerState(w.archive)), "uncertain");
 });
 
 test("follow deleted: its own timer file does not make a leftover owner look fresh", async () => {

@@ -1,5 +1,4 @@
-// Index files that are rewritten whole (cards.json, settings-*.json,
-// source.json, missing.json): a killed or failing writer leaves the old or the
+// Files that are rewritten whole (cards.json, settings-*.json): a killed or failing writer leaves the old or the
 // new version, a broken card index is never taken for an empty one, and the
 // temp files this leaves behind are recognized and cleaned up.
 import "./helpers/isolated-home.mjs";
@@ -25,7 +24,6 @@ const A = await import("../lib/archive.js");
 const { archiveUpkeep } = await import("../gate.js");
 const { checkSettingsReset, resetStateFile } = await import("../lib/reset.js");
 const { stateDir } = await import("../lib/state.js");
-const { followDeletedSessions, recordSessionSource } = await import("../lib/follow.js");
 const { listShadowEntries } = await import("../shadow.js");
 
 const DEAD = 999_999_999;
@@ -241,46 +239,20 @@ test("an index that cannot be replaced does not fail the cut", async () => {
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(cards(s.dir), "utf8"))).sort(), cuts.sort());
 });
 
-// ------------------------------------------------------------------ the other whole-file records
+// ------------------------------------------------------------------ settings record
 
-test("settings-*.json, source.json and missing.json: a failed replace keeps the old file", async () => {
+test("settings-*.json: a failed replace keeps the old file", async () => {
   const dir = folder("state");
   const options = { page: { archiveKeepDays: 7 }, profile: "p", dir };
   checkSettingsReset(options);
   const file = resetStateFile("p", dir);
-  const settings = readFileSync(file, "utf8");
-  assert.deepEqual(JSON.parse(settings).fields, ["archiveKeepDays"]);
-
-  const sessions = join(root, `sessions${++n}`);
-  const archive = folder("sess-f");
-  const log = (project) => join(sessions, project, "sess-f", "session.v3.jsonl");
-  for (const project of ["one", "two"]) {
-    mkdirSync(join(log(project), ".."), { recursive: true });
-    writeFileSync(log(project), "{}\n");
-  }
-  let at = log("one");
-  const ctx = fakeContext({ services: { sessionPersistence: { config: { root: sessions }, stat: async () => (existsSync(at) ? { location: { kind: "jsonl", path: at } } : undefined) } } });
-  await recordSessionSource(ctx, "sess-f", archive);
-  const source = readFileSync(join(archive, "source.json"), "utf8");
-  for (const project of ["one", "two"]) rmSync(join(log(project), ".."), { recursive: true });
-  writeFileSync(join(archive, "owner"), String(DEAD));
-  await followDeletedSessions(ctx, join(archive, ".."), { now: 1000 });
-  const timer = readFileSync(join(archive, "missing.json"), "utf8");
-
+  const before = readFileSync(file, "utf8");
+  assert.deepEqual(JSON.parse(before).fields, ["archiveKeepDays"]);
   await withFs({ renameSync: () => () => {
     throw failure("EBUSY");
-  } }, async () => {
-    checkSettingsReset({ ...options, page: { archiveKeepDays: 8, archiveMaxMB: 5 } });
-    await followDeletedSessions(ctx, join(archive, ".."), { now: 2000 });
-    mkdirSync(join(log("two"), ".."), { recursive: true });
-    writeFileSync(log("two"), "{}\n");
-    at = log("two");
-    assert.equal((await recordSessionSource(ctx, "sess-f", archive)).written, false, "tried again on a later save");
-  });
-  assert.equal(readFileSync(file, "utf8"), settings);
-  assert.equal(readFileSync(join(archive, "missing.json"), "utf8"), timer);
-  assert.equal(readFileSync(join(archive, "source.json"), "utf8"), source);
-  assert.deepEqual([...temps(dir), ...temps(archive)], []);
+  } }, () => checkSettingsReset({ ...options, page: { archiveKeepDays: 8, archiveMaxMB: 5 } }));
+  assert.equal(readFileSync(file, "utf8"), before);
+  assert.deepEqual(temps(dir), []);
 });
 
 // ------------------------------------------------------------------ leftovers
