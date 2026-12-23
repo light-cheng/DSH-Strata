@@ -18,6 +18,7 @@ import { estimateFold, isRejection, kTokens, landingGate, StrataRejection } from
 import { archiveRootFor, recordCard, slashPath } from "./lib/archive.js";
 import { readSettings } from "./lib/settings.js";
 import { readArchiveState } from "./lib/retention.js";
+import { recordSessionSource } from "./lib/follow.js";
 import { scheduleScrub } from "./lib/scrub.js";
 import { foreignAgent } from "./lib/agent-scope.js";
 
@@ -1157,6 +1158,23 @@ export default class StrataEngine extends BasicCompactionEngine {
     writeFileSync(file, body, { mode: 0o600 });
     chmodSync(file, 0o600);
     if (!existsSync(file)) throw new Error("strata: shadow backup was not written");
+    this.noteSessionSource(warnKey, dir);
+  }
+
+  /**
+   * Once per session and process: record where DSH keeps this session
+   * (lib/follow.js source.json), so its archive can follow it if the session
+   * is deleted from disk. Only after DSH located the file; never throws.
+   */
+  noteSessionSource(key, dir) {
+    if (!key || key === DEFAULT_KEY) return;
+    this.sourceNoted ??= new Set();
+    if (this.sourceNoted.has(key)) return;
+    this.sourceNoted.add(key);
+    recordSessionSource(this.ctx, key, dir).then((out) => {
+      // A session not yet on disk (first turn) is tried again on a later save.
+      if (!out.written) this.sourceNoted.delete(key);
+    }, () => this.sourceNoted.delete(key));
   }
 
   async summarize(input, agent, signal) {

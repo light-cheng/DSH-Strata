@@ -6,6 +6,7 @@ import { pageConfig, setPageConfig, readSettings } from "./lib/settings.js";
 import { checkSettingsReset, profileDirOf } from "./lib/reset.js";
 import { profileName } from "./lib/state.js";
 import { archiveRootFor, archiveTotals, endedArchives, purgeSessions } from "./lib/archive.js";
+import { followDeletedSessions } from "./lib/follow.js";
 import { createDiagnosisService, DIAGNOSIS_SERVICE, noteConfigConflicts } from "./lib/diagnosis.js";
 import { ARCHIVE_SERVICE, createArchiveService } from "./lib/archive-service.js";
 import { setFamilySource, strataFamily } from "./lib/strata-family.js";
@@ -314,7 +315,10 @@ export default class StrataGate {
       if (Date.now() - lastUpkeep < UPKEEP_MS) return;
       lastUpkeep = Date.now();
       try {
-        archiveUpkeep(readSettings(), ctx.logger);
+        const settings = readSettings();
+        archiveUpkeep(settings, ctx.logger);
+        // Archives of sessions deleted from disk (lib/follow.js); never throws.
+        followDeletedSessions(ctx, archiveRootFor(settings)).catch(() => {});
       } catch {}
     };
     const timer = setTimeout(upkeep, 30_000);

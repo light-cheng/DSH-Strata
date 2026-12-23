@@ -393,3 +393,25 @@ test("follow-delete stays off until this process has seen a jsonl session file u
   assert.equal(r.enabled, false);
   assert.ok(!existsSync(join(s.archive, MISSING_FILE)));
 });
+
+test("engine: saving an archive records the session's source once DSH has the file", async () => {
+  resetFollowState();
+  const w = world();
+  process.env.STRATA_SHADOW_DIR = w.archiveRoot;
+  try {
+    const { default: Engine } = await import("../index.js");
+    const { fakeContext } = await import("./helpers/fake-dsh.mjs");
+    const ctx = fakeContext({ services: { sessionPersistence: w.persistence } });
+    const engine = new Engine(ctx, {});
+    // Not on disk yet: nothing recorded, tried again later.
+    engine.saveShadow([{ role: "user", content: "hi" }], false, undefined, "sess-engine");
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(readSource(join(w.archiveRoot, "sess-engine")), null);
+    const s = w.session("sess-engine", { owner: process.pid });
+    engine.saveShadow([{ role: "user", content: "hi again" }], false, undefined, "sess-engine");
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(readSource(s.archive)?.sessionDir, s.sessionDir);
+  } finally {
+    delete process.env.STRATA_SHADOW_DIR;
+  }
+});
