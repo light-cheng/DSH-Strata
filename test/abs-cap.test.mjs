@@ -179,6 +179,17 @@ test("T6 272K: a cap up to 209K keeps the hard line under 272K; 210K does not (g
   assert.deepEqual([CAP.forceRatio, CAP.hardRatio, CAP.targetRatio, CAP.tailRatio], [1.2, 1.3, 0.6, 0.2]);
 });
 
+test("T6b the 150000 suggestion for models that charge more past 200K: force 180K, hard 195K, both under 200K", () => {
+  for (const page of [MODES.cost, MODES.quality]) {
+    const settings = withCap(page, 150 * K);
+    const lines = foldLines(settings, ROUTES["1M/32K"]);
+    near(lines.autoFoldForcePct * 1_000_000, 180 * K, "force");
+    near(hardLine(settings, 1_000_000), 195 * K, "hard");
+    assert.ok(hardLine(settings, 1_000_000) < 200 * K);
+    assert.ok(lines.autoFoldForcePct * 1_000_000 < 200 * K);
+  }
+});
+
 test("T7 nudge stage: the cap alone never drops it; the official-summary clamp still does", () => {
   const v4 = ROUTES["1M/384K"];
   assert.equal(foldLines(readSettings({}, {}), v4).nudgeStage, false, "off: 50% / 50% merged under DSH's summary line");
