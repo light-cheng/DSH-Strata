@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { fork } from "node:child_process";
 import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { tmpdir } from "node:os";
+import os, { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -19,6 +19,8 @@ process.env.STRATA_SHADOW_DIR = join(base, "engine");
 const children = new Set();
 after(async () => {
   for (const child of [...children]) await stop(child);
+  os.uptime = realUptime;
+  syncBuiltinESMExports();
   rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
@@ -32,6 +34,15 @@ const { followDeletedSessions, recordSessionSource } = await import("../lib/foll
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const DEAD = 999_999_999;
+/** `owner` as this version leaves it; 0.5.5 writes no line end. */
+const GONE = `${DEAD}\n`;
+// The computer was started an hour ago, unless a test says otherwise.
+const realUptime = os.uptime;
+function startedAgo(ms) {
+  os.uptime = () => ms / 1000;
+  syncBuiltinESMExports();
+}
+startedAgo(HOUR);
 const CUT = "cut-1-0123abcd.txt";
 let n = 0;
 
@@ -137,7 +148,13 @@ const CASES = [
   ["a live process, idle for days", process.ppid, { ownerAge: 9 * DAY, fileAge: 9 * DAY }, true],
   ["a live process, over a pid one digit longer", `${process.ppid}\n\n`, {}, true],
   ["a live process, over a pid three digits longer", `${process.ppid}\n23\n`, {}, true],
-  ["an exited process", DEAD, {}, false],
+  ["an exited process", GONE, {}, false],
+  ["an exited pid without a line end (0.5.5)", DEAD, {}, true],
+  ["an exited pid without a line end, 25 h old, computer started since", DEAD, { ownerAge: 25 * HOUR, fileAge: 25 * HOUR }, false],
+  ["an exited pid without a line end, 25 h old, with a newer file", DEAD, { ownerAge: 25 * HOUR, fileAge: HOUR }, true],
+  ["an exited pid without a line end, 9 days old, computer running since before", DEAD, { ownerAge: 9 * DAY, fileAge: 9 * DAY, up: 10 * DAY }, true],
+  ["an exited process, computer running since before", GONE, { ownerAge: 9 * DAY, fileAge: 9 * DAY, up: 10 * DAY }, false],
+  ["a running pid without a line end, 9 days old", process.ppid, { ownerAge: 9 * DAY, fileAge: 9 * DAY }, true],
   ["no owner file", null, {}, false],
   ["an empty file", "", {}, true],
   ["a file that is no pid", "12x\n", {}, true],
@@ -158,13 +175,18 @@ for (const [cleanup, run] of Object.entries(CLEANUPS)) {
     for (const [name, owner, ages, kept] of CASES) {
       await t.test(`${name} → ${kept ? "kept" : "deleted"}`, async () => {
         const w = await world(owner, ages);
-        await run(w);
+        startedAgo(ages.up ?? HOUR);
+        try {
+          await run(w);
+        } finally {
+          startedAgo(HOUR);
+        }
         assert.equal(existsSync(w.cut), kept);
       });
     }
     for (const code of ["EACCES", "EBUSY"]) {
       await t.test(`owner read fails with ${code} → kept, however old`, async () => {
-        const w = await world(DEAD, { ownerAge: 9 * DAY, fileAge: 9 * DAY });
+        const w = await world(GONE, { ownerAge: 9 * DAY, fileAge: 9 * DAY });
         await withReadError(w.ownerFile, code, () => run(w));
         assert.equal(existsSync(w.cut), true);
       });
@@ -173,7 +195,7 @@ for (const [cleanup, run] of Object.entries(CLEANUPS)) {
 }
 
 test("follow deleted: the owner turning unreadable before the last look keeps the archive", async () => {
-  const w = await world(DEAD);
+  const w = await world(GONE);
   rmSync(join(w.log, ".."), { recursive: true, force: true });
   dueTimer(w);
   const persistence = w.ctx.sessionPersistence;
@@ -207,7 +229,7 @@ test("follow deleted: a leftover owner is judged again right before the delete",
 test("an owner whose process cannot be checked is in use for every cleanup, however old", async () => {
   const real = process.kill;
   for (const [cleanup, run] of Object.entries(CLEANUPS)) {
-    const w = await world(DEAD, { ownerAge: 9 * DAY, fileAge: 9 * DAY });
+    const w = await world(GONE, { ownerAge: 9 * DAY, fileAge: 9 * DAY });
     process.kill = (pid, signal) => {
       if (pid === DEAD) throw Object.assign(new Error("EINVAL"), { code: "EINVAL" });
       return real.call(process, pid, signal);
@@ -223,10 +245,10 @@ test("an owner whose process cannot be checked is in use for every cleanup, howe
 });
 
 test("ownerState: the four answers", async () => {
-  for (const [owner, ages, state] of [[process.pid, {}, "here"], [process.ppid, {}, "elsewhere"], [DEAD, {}, "free"], [null, {}, "free"], ["", {}, "uncertain"], ["", { ownerAge: 25 * HOUR, fileAge: 25 * HOUR }, "free"]]) {
+  for (const [owner, ages, state] of [[process.pid, {}, "here"], [process.ppid, {}, "elsewhere"], [GONE, {}, "free"], [DEAD, {}, "uncertain"], [null, {}, "free"], ["", {}, "uncertain"], ["", { ownerAge: 25 * HOUR, fileAge: 25 * HOUR }, "free"]]) {
     assert.equal(ownerState((await world(owner, ages)).archive), state);
   }
-  const w = await world(DEAD);
+  const w = await world(GONE);
   assert.equal(await withReadError(w.ownerFile, "EACCES", () => ownerState(w.archive)), "uncertain");
 });
 
@@ -240,13 +262,48 @@ test("follow deleted: its own timer file does not make a leftover owner look fre
   assert.equal(JSON.parse(readFileSync(join(w.archive, "missing.json"), "utf8")).accrued, 6 * HOUR, "the timer goes on");
 });
 
+// 0.5.5 empties the file and then writes, and either process can do both
+// between the two steps of the other.
+test("two running 0.5.5 processes mix their pids: kept, also when both are quiet for days", async () => {
+  const w = await world(null);
+  const [a, b] = [fs.openSync(w.ownerFile, "w"), fs.openSync(w.ownerFile, "w")];
+  fs.writeSync(b, "8236");
+  fs.writeSync(a, "972");
+  fs.closeSync(a);
+  fs.closeSync(b);
+  assert.equal(readFileSync(w.ownerFile, "utf8"), "9726");
+  const alive = (pid) => pid === 972 || pid === 8236;
+  assert.equal(ownerState(w.archive, { alive }), "uncertain");
+  startedAgo(4 * DAY);
+  try {
+    // Written three days ago, by a process that may be open since.
+    for (const file of [w.ownerFile, w.cut]) utimesSync(file, (w.now - 3 * DAY) / 1000, (w.now - 3 * DAY) / 1000);
+    assert.equal(ownerState(w.archive, { alive }), "uncertain", "no process of then can be ruled out");
+    startedAgo(2 * DAY);
+    assert.equal(ownerState(w.archive, { alive }), "free", "started since: whoever wrote it has exited");
+  } finally {
+    startedAgo(HOUR);
+  }
+});
+
+test("0.5.5: the other of two processes with the session open exits last to write: the quiet one keeps its archive", async () => {
+  const w = await world(DEAD, { ownerAge: 3 * DAY, fileAge: 3 * DAY });
+  startedAgo(4 * DAY);
+  try {
+    await CLEANUPS["purge ended"](w);
+  } finally {
+    startedAgo(HOUR);
+  }
+  assert.equal(existsSync(w.cut), true);
+});
+
 // ------------------------------------------------------------------ real processes
 
 // Two writers of this version, as when two DSH processes have one session open:
 // each keeps putting its own pid back, so the file really is rewritten all the
-// time. One writer of 0.5.5, which rewrites it anyway: two of those at once can
-// mix their pids into one that has exited, which no reader can tell.
-for (const [role, count] of [["owner-engine", 2], ["owner-055", 1]]) {
+// time. Two writers of 0.5.5, which rewrite it anyway and can mix their pids into
+// one that has exited: without a line end, that is not believed.
+for (const [role, count] of [["owner-engine", 2], ["owner-055", 2]]) {
   test(`real processes (${role}): another process's cleanup never deletes a running session's original`, { timeout: 60_000 }, async () => {
     const archiveRoot = join(base, `real-${role}`);
     const dir = join(archiveRoot, "sess-live");
@@ -269,7 +326,7 @@ for (const [role, count] of [["owner-engine", 2], ["owner-055", 1]]) {
     await Promise.all(writers.map(stop));
     assert.ok(kept, `the running session's original was deleted after ${looks} looks (owner now ${JSON.stringify(text)}, writers ${writers.map((child) => child.pid)})`);
     // Both gone: the same call deletes it, so the loop above really could have.
-    writeFileSync(join(dir, "owner"), String(DEAD));
+    writeFileSync(join(dir, "owner"), GONE);
     rotateShadow({ dir: archiveRoot, incomingBytes: 10, protectPath: "", sessionKey: "sess-mine", cap: 100 });
     assert.equal(existsSync(cut), false);
   });

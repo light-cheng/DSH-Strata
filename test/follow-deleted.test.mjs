@@ -95,7 +95,7 @@ function world({ backend = "jsonl" } = {}) {
       mkdirSync(archive, { recursive: true });
       writeFileSync(join(archive, "fold-f1.json"), "{}");
       writeFileSync(join(archive, "cut-1-0123abcd.txt"), "text");
-      writeFileSync(join(archive, "owner"), String(owner));
+      writeFileSync(join(archive, "owner"), `${owner}\n`);
       return { id, key, log, archive, sessionDir: join(log, "..") };
     },
     deleteSession(s) { rmSync(s.sessionDir, { recursive: true, force: true }); },
@@ -322,7 +322,7 @@ test("shared archiveDir: only archives from the current root are followed", asyn
   const sharedDir = join(a.archiveRoot, sb.key);
   mkdirSync(sharedDir, { recursive: true });
   writeFileSync(join(sharedDir, "cut-1-0123abcd.txt"), "text");
-  writeFileSync(join(sharedDir, "owner"), "999999");
+  writeFileSync(join(sharedDir, "owner"), "999999\n");
   assert.equal((await recordSessionSource(b.ctx, "sess-sb", sharedDir)).written, true);
   a.deleteSession(fromA);
   await a.sweep(1_000);
@@ -976,7 +976,7 @@ test("ocr 16: ownerState tells free, here, elsewhere and uncertain; uncertain ow
   const d = join(w.archiveRoot, "own");
   mkdirSync(d);
   assert.equal(ownerState(d), "free", "no owner file");
-  writeFileSync(join(d, "owner"), "999999");
+  writeFileSync(join(d, "owner"), "999999\n");
   assert.equal(ownerState(d), "free", "a pid that is gone");
   writeFileSync(join(d, "owner"), String(process.pid));
   assert.equal(ownerState(d), "here");
@@ -987,7 +987,7 @@ test("ocr 16: ownerState tells free, here, elsewhere and uncertain; uncertain ow
     assert.equal(ownerState(d), "uncertain", JSON.stringify(junk));
   }
   if (canChmod) {
-    writeFileSync(join(d, "owner"), "999999");
+    writeFileSync(join(d, "owner"), "999999\n");
     chmodSync(join(d, "owner"), 0o000);
     assert.equal(ownerState(d), "uncertain", "unreadable");
     chmodSync(join(d, "owner"), 0o600);
@@ -1306,7 +1306,7 @@ test("r2 12: an archive taken during the last stat has its timer cancelled", asy
   await w.sweep(1_000 + 25 * HOUR);
   w.hookStat(null);
   assert.ok(!existsSync(join(a.archive, MISSING_FILE)), "cancelled, not written back");
-  writeFileSync(join(a.archive, "owner"), "999999");
+  writeFileSync(join(a.archive, "owner"), "999999\n");
   await w.sweep(1_000 + 25 * HOUR + 60_000);
   assert.ok(kept(a));
 });
