@@ -233,6 +233,63 @@ test("temp files and an index backup are not content for the 20% threshold", asy
   assert.equal(report.blocked, false);
 });
 
+// ------------------------------------------------------------------ a cancelled timer never comes back
+
+/** `gone` went missing (`hours` counted), came back while missing.json could not be removed, and is gone again. */
+async function cancelled(hours) {
+  const w = world();
+  await w.add("stay");
+  await w.add("gone");
+  w.down("gone");
+  await w.look(T0);
+  if (hours < 24) await w.look(T0 + hours * HOUR);
+  else {
+    // Due, but the archive file cannot be removed: the timer stays, past its time.
+    await withFs({ unlinkSync: (real) => (path) => {
+      if (String(path) === w.text("gone")) throw failure("EBUSY");
+      return real(path);
+    } }, () => w.look(T0 + hours * HOUR));
+  }
+  assert.equal(w.json("gone", "missing.json").accrued, hours * HOUR);
+  w.up("gone");
+  await withFs(heldTimer, () => recordSessionSource(w.ctx, "gone", w.dir("gone")));
+  assert.ok(existsSync(join(w.dir("gone"), "missing.json")));
+  assert.equal(typeof w.json(".follow-state.json").folders.gone.cancel, "number");
+  w.down("gone");
+  return w;
+}
+
+const DAMAGE = {
+  "is intact": () => {},
+  "is empty": (file) => writeFileSync(file, ""),
+  "is cut off": (file) => writeFileSync(file, readFileSync(file, "utf8").slice(0, 40)),
+  "is from an older format": (file) => writeFileSync(file, JSON.stringify({ v: 1, seq: 9, invalidSeq: 0 })),
+  "is gone": (file) => rmSync(file),
+};
+for (const hours of [23, 25]) {
+  for (const [name, damage] of Object.entries(DAMAGE)) {
+    for (const restart of [false, true]) {
+      test(`cancelled at ${hours} h, the state file ${name}${restart ? ", after a restart" : ""}: the old time is not used`, async () => {
+        const w = await cancelled(hours);
+        damage(join(w.archiveRoot, ".follow-state.json"));
+        if (restart) resetFollowState();
+        for (const at of [30, 32, 53]) {
+          await w.look(T0 + at * HOUR);
+          assert.ok(existsSync(w.text("gone")), `${at - 30} h into the second absence`);
+        }
+      });
+    }
+  }
+}
+
+test("an empty .follow-cancel file from a development version changes nothing", async () => {
+  const w = await cancelled(23);
+  writeFileSync(join(w.archiveRoot, ".follow-cancel-gone"), "");
+  await w.look(T0 + 30 * HOUR);
+  await w.look(T0 + 53 * HOUR);
+  assert.ok(existsSync(w.text("gone")));
+});
+
 // ------------------------------------------------------------------ claims
 
 test("a claim is created only where there is none, with and without hard links", async () => {
