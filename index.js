@@ -22,6 +22,8 @@ import { claimSourceFolder, recordSessionSource } from "./lib/follow.js";
 import { scheduleScrub } from "./lib/scrub.js";
 import { foreignAgent } from "./lib/agent-scope.js";
 
+/** Raw capture retries a failed source lookup at most this often. */
+const SOURCE_RETRY_MS = 60_000;
 const MARK = "Strata card.";
 const SUMMARY_OPEN_TAG = "<compacted-summary>";
 const SUMMARY_CLOSE_TAG = "</compacted-summary>";
@@ -456,6 +458,7 @@ export default class StrataEngine extends BasicCompactionEngine {
     try {
       writeFileSync(join(dir, "owner"), String(process.pid), { mode: 0o600 });
     } catch {}
+    this.noteSessionSource(key, dir);
     return dir;
   }
 
@@ -973,6 +976,7 @@ export default class StrataEngine extends BasicCompactionEngine {
         pathLabel: readResultLabel(call?.name, call?.filePath, event.data?.turn),
       });
       this.rawSeen.set(mapKey, record);
+      this.noteSessionSource(key, dir, { throttle: true });
       return record;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -1162,21 +1166,49 @@ export default class StrataEngine extends BasicCompactionEngine {
   }
 
   /**
-   * Once per session and process: record where DSH keeps this session
-   * (lib/follow.js source.json), so its archive can follow it if the session
-   * is deleted from disk. Only after DSH located the file; never throws.
+   * The one entry for every use of a session archive folder (fold save, raw
+   * capture, ensureArchiveDir): claim the folder for this id, synchronously
+   * and before any DSH lookup (lib/follow.js claimSourceFolder; cached per
+   * session and folder once checked), then, once per session and process,
+   * record where DSH keeps the session (source.json) so the archive can follow
+   * it if the session is deleted from disk. The lookup is async and never
+   * blocks the caller; with `throttle` (raw capture, once per tool result) a
+   * failed lookup is retried at most once a minute. Never throws.
    */
-  noteSessionSource(key, dir) {
-    if (!key || key === DEFAULT_KEY) return;
-    // Claim the folder for this id now, before DSH can answer (sanitize collisions).
-    claimSourceFolder(key, dir);
-    this.sourceNoted ??= new Set();
-    if (this.sourceNoted.has(key)) return;
-    this.sourceNoted.add(key);
-    recordSessionSource(this.ctx, key, dir).then((out) => {
-      // A session not yet on disk (first turn) is tried again on a later save.
-      if (!out.written) this.sourceNoted.delete(key);
-    }, () => this.sourceNoted.delete(key));
+  noteSessionSource(key, dir, { throttle = false } = {}) {
+    try {
+      if (!key || key === DEFAULT_KEY || !dir) return;
+      const slot = `${key}\0${dir}`;
+      this.claimedDirs ??= new Map();
+      if (!this.claimedDirs.has(slot)) this.claimedDirs.set(slot, claimSourceFolder(key, dir));
+      if (this.claimedDirs.get(slot) === "conflict") return;
+      this.sourceNoted ??= new Map();
+      let state = this.sourceNoted.get(slot);
+      if (!state) {
+        state = { busy: false, done: false, retryAt: 0 };
+        this.sourceNoted.set(slot, state);
+      }
+      if (state.busy || state.done) return;
+      if (throttle && Date.now() < state.retryAt) return;
+      state.busy = true;
+      const retryLater = () => {
+        state.busy = false;
+        state.retryAt = Date.now() + SOURCE_RETRY_MS;
+      };
+      recordSessionSource(this.ctx, key, dir).then((out) => {
+        if (out.written) {
+          state.busy = false;
+          state.done = true;
+        } else if (out.reason === "conflict") {
+          state.busy = false;
+          state.done = true;
+          this.claimedDirs.set(slot, "conflict");
+        } else {
+          // Not on disk yet (first turn): a later save, or raw capture after a minute, tries again.
+          retryLater();
+        }
+      }, retryLater);
+    } catch {}
   }
 
   async summarize(input, agent, signal) {
