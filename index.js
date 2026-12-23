@@ -746,6 +746,10 @@ export default class StrataEngine extends BasicCompactionEngine {
     if (!layer || !agent?.session?.id) return;
     // The dock shows nothing from Strata for a session another preset's engine manages.
     if (this.leavesAlone(agent)) return;
+    // A model switch since the last resolve: the dock's share and lines use the new window.
+    try {
+      await layer.resolveWindow(agent);
+    } catch {}
     const snap = layer.snapshot(agent);
     recordUsage(agent.session.id, {
       totalTokens: snap.totalTokens,
