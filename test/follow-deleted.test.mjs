@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
-const { recordSessionSource, followDeletedSessions, massBlocked, readSource, SOURCE_FILE, MISSING_FILE, RECHECK_MS, resetFollowState } = await import("../lib/follow.js");
+const { recordSessionSource, followDeletedSessions, followNotice, massBlocked, readSource, SOURCE_FILE, MISSING_FILE, RECHECK_MS, resetFollowState } = await import("../lib/follow.js");
 
 const base = mkdtempSync(join(tmpdir(), "strata-follow-"));
 after(() => rmSync(base, { recursive: true, force: true }));
@@ -369,7 +369,61 @@ test("mass disappearance: more than 3, or 2+ that are over 20%, blocks the whole
   assert.equal(r.blocked, true);
   for (const s of all) assert.ok(existsSync(join(s.archive, "cut-1-0123abcd.txt")));
   const warn = w.logs.find((l) => l.startsWith("warn"));
-  assert.ok(warn && warn.includes("/strata purge ended") && warn.includes(w.archiveRoot), "warning names a manual way out");
+  assert.ok(warn && warn.includes(w.archiveRoot), "warning names the archive folder");
+  for (const s of all) assert.ok(warn.includes(s.key), "and the folders to delete");
+  assert.ok(warn.indexOf(w.archiveRoot) < warn.indexOf("/strata purge ended"), "deleting the listed folders comes first");
+  assert.match(warn, /全部已结束会话/, "purge ended is the fallback and says it clears every ended session");
+});
+
+test("mass block notice: shown in /strata detail (zh/en) until a good check no longer blocks", async () => {
+  resetFollowState();
+  const w = world();
+  const all = [];
+  for (let i = 0; i < 4; i++) all.push(await tracked(w, `sess-note${i}`));
+  const saved = all.map((s) => readFileSync(s.log));
+  for (const s of all) w.deleteSession(s);
+  await w.sweep(1_000);
+  const notice = followNotice();
+  assert.equal(notice?.count, 4);
+  assert.deepEqual([...notice.folders].sort(), all.map((s) => s.key).sort());
+  assert.equal(notice.archiveRoot, w.archiveRoot);
+
+  const { default: Engine } = await import("../index.js");
+  const { fakeContext, fakeAgent, FakeSession } = await import("./helpers/fake-dsh.mjs");
+  const { runCommand } = await import("../lib/command.js");
+  const engine = new Engine(fakeContext({}), {});
+  const agent = fakeAgent(new FakeSession({ id: "detail-note", cwd: w.dir }));
+  const zh = runCommand(engine.strataLayer, agent, "detail", { language: "zh", reset: null }).text;
+  const en = runCommand(engine.strataLayer, agent, "detail", { language: "en", reset: null }).text;
+  assert.match(zh, /4 个会话的文件不见了/);
+  assert.match(zh, /存档没有删/);
+  assert.match(zh, /全部已结束会话/);
+  assert.match(en, /4 sessions' files are gone/);
+  assert.match(en, /archives were not deleted/);
+  assert.match(en, /every ended session/);
+  for (const text of [zh, en]) {
+    assert.ok(text.includes(w.archiveRoot.replace(/\\/g, "/")));
+    for (const s of all) assert.ok(text.includes(s.key));
+    assert.ok(text.indexOf(all[0].key) < text.indexOf("/strata purge ended"), "folders first, purge ended as the fallback");
+  }
+
+  // A look that does not count (root gone) leaves the notice.
+  const hidden = join(w.dir, "away");
+  const { renameSync } = await import("node:fs");
+  renameSync(w.sessionsRoot, hidden);
+  await w.sweep(2_000);
+  assert.ok(followNotice(), "a bad look does not clear it");
+  renameSync(hidden, w.sessionsRoot);
+
+  // Three come back: one missing is not blocked → notice goes away.
+  for (let i = 1; i < 4; i++) {
+    mkdirSync(all[i].sessionDir, { recursive: true });
+    writeFileSync(all[i].log, saved[i]);
+  }
+  await w.sweep(3_000);
+  assert.equal(followNotice(), null);
+  const after = runCommand(engine.strataLayer, agent, "detail", { language: "en", reset: null }).text;
+  assert.doesNotMatch(after, /files are gone/);
 });
 
 test("mass rule: one missing archive is never blocked; 2–3 only when within 20%", () => {
