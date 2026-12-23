@@ -24,24 +24,25 @@ const custom = { ...quality, preset: "custom", mode: "custom", autoFoldPct: 0.3,
 const capped = (settings, cap) => ({ ...settings, autoFoldMaxTokens: cap });
 const target = (settings, window, maxTokens, fixed) => S.effectiveTarget(settings, { window, maxTokens }, fixed);
 
-test("effectiveTarget: at most the fold line minus the minimum benefit, at least the fixed overhead", () => {
+test("effectiveTarget: at most the fold line minus the minimum benefit; where that is under the fixed overhead, the configured target", () => {
   assert.equal(typeof S.effectiveTarget, "function", "settings.js exports effectiveTarget");
   const cases = [
     // [label, settings, window, maxTokens, fixed, expected]
     ["quality 200K / 30K (the reported case)", quality, 200 * K, 32 * K, 30 * K, 45 * K],
     ["quality 200K / 20K (target under the line by less than the minimum)", quality, 200 * K, 32 * K, 20 * K, 45 * K],
     ["quality 200K / 40K", quality, 200 * K, 32 * K, 40 * K, 45 * K],
-    ["quality 200K / 60K: fixed above line − minimum", quality, 200 * K, 32 * K, 60 * K, 60 * K],
+    ["quality 200K / 60K: line − minimum under the fixed overhead, configured target", quality, 200 * K, 32 * K, 60 * K, 81 * K],
     ["quality 256K / 30K", quality, 256 * K, 32 * K, 30 * K, 59 * K],
     ["quality 400K / 60K", quality, 400 * K, 64 * K, 60 * K, 95 * K],
     ["cost 128K / 10K (clamped fold line 24,064)", cost, 128 * K, 32 * K, 10 * K, 19_064],
-    ["cost 128K / 30K", cost, 128 * K, 32 * K, 30 * K, 30 * K],
-    ["cost 128K / 60K", cost, 128 * K, 32 * K, 60 * K, 60 * K],
+    ["cost 128K / 30K: configured target", cost, 128 * K, 32 * K, 30 * K, 59_400],
+    ["cost 128K / 60K: configured target", cost, 128 * K, 32 * K, 60 * K, 80_400],
     ["quality 128K / 10K", quality, 128 * K, 32 * K, 10 * K, 19_064],
     ["cost 200K / 40K (clamped fold line 92,464)", cost, 200 * K, 32 * K, 40 * K, 87_464],
     ["custom 30/40/20, 200K / 40K", custom, 200 * K, 32 * K, 40 * K, 55 * K],
     ["token cap on but idle (200K): same as without", capped(quality, 180 * K), 200 * K, 32 * K, 30 * K, 45 * K],
-    ["token cap 64K on 1M with 70K fixed: fixed", capped(quality, 64 * K), 1000 * K, 64 * K, 70 * K, 70 * K],
+    ["token cap 64K on 1M with 70K fixed: the cap's own target", capped(quality, 64 * K), 1000 * K, 64 * K, 70 * K, 70 * K],
+    ["quality 200K / 44K: the edge, 1K above the overhead", quality, 200 * K, 32 * K, 44 * K, 45 * K],
   ];
   for (const [label, settings, window, maxTokens, fixed, expected] of cases) {
     assert.equal(Math.round(target(settings, window, maxTokens, fixed)), expected, label);
@@ -65,8 +66,12 @@ test("effectiveTarget: combinations without a gap keep the old target, value for
       assert.equal(next, old, `${label}: no gap, unchanged`);
       unchanged += 1;
     } else {
-      assert.equal(next, Math.max(fixed, line - minimum), `${label}: lowered`);
-      assert.ok(next < old || (next === old && old === fixed), `${label}: lowered below the old target (or both at the fixed overhead)`);
+      if (line - minimum < fixed) {
+        assert.equal(next, old, `${label}: line − minimum under the overhead, configured target`);
+      } else {
+        assert.equal(next, line - minimum, `${label}: lowered`);
+        assert.ok(next < old && next >= fixed, `${label}: between the overhead and the old target`);
+      }
       lowered += 1;
     }
   }
@@ -143,4 +148,21 @@ test("a model switch re-derives the target from the new window's fold line", asy
   layer.state(agent).unanswered = 2;
   assert.ok(layer.autoFold(agent).length > 0, `200K: proposed (${layer.state(agent).lastAutoFold?.outcome})`);
   assert.equal(targetNote(layer, agent), "45.0K");
+});
+
+test("the edge (quality 200K, 44K fixed, new target 45K): a target the protected tail puts out of reach does not stop folds the old target allowed", () => {
+  const { layer, agent, session: s } = session({ settings: quality, fixed: 44 * K, total: 72 * K, window: 200 * K });
+  const layout = layer.layout(s);
+  const fixed = layout.fixedTokens;
+  const target = S.effectiveTarget(layer.settings, { window: 200 * K, ...layer.routeOf(agent) }, fixed);
+  assert.equal(Math.round(target), 45 * K);
+  assert.ok(target - fixed < 2 * K, "the new target sits a little above the overhead");
+  layer.state(agent).unanswered = 2;
+  const ids = layer.autoFold(agent);
+  const outcome = layer.state(agent).lastAutoFold?.outcome || "";
+  assert.doesNotMatch(outcome, /unreachable/);
+  assert.ok(ids.length > 0, `folds what it can: ${outcome}`);
+  // Everything foldable outside the protected tail is proposed (best effort toward the target).
+  const reclaim = layer.state(agent).pending.reduce((sum, fold) => sum + (fold.tokens - fold.foldTokens), 0);
+  assert.ok(reclaim >= S.minBenefitFor(layer.settings, 200 * K), `reclaims ~${reclaim}`);
 });
