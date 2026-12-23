@@ -20,6 +20,7 @@ const children = new Set();
 after(async () => {
   for (const child of [...children]) await stop(child);
   os.uptime = realUptime;
+  process.kill = realKill;
   syncBuiltinESMExports();
   rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
@@ -43,6 +44,14 @@ function startedAgo(ms) {
   syncBuiltinESMExports();
 }
 startedAgo(HOUR);
+// No pid that DEAD begins with runs here, but for the one a test names.
+let running = 0;
+const realKill = process.kill;
+process.kill = (pid, signal) => {
+  if (signal !== 0 || pid === DEAD || !String(DEAD).startsWith(String(pid))) return realKill.call(process, pid, signal);
+  if (pid === running) return true;
+  throw Object.assign(new Error("ESRCH"), { code: "ESRCH" });
+};
 const CUT = "cut-1-0123abcd.txt";
 let n = 0;
 
@@ -116,10 +125,10 @@ async function world(owner, { ownerAge = 0, fileAge = 0, fresh = [] } = {}) {
   return { archiveRoot, archive, cut, log, ctx, now, ownerFile: join(archive, "owner") };
 }
 
-function purge(w, words) {
+function purge(w, words, language = "en") {
   const ctx = w.ctx;
   const layer = { settings: { archiveDir: w.archiveRoot }, engine: { ctx, sessionState: new Map() }, dir: () => join(w.archiveRoot, "mine"), state: () => ({ key: "mine" }) };
-  return runCommand(layer, fakeAgent(new FakeSession({ id: "mine" })), words, { language: "en" });
+  return runCommand(layer, fakeAgent(new FakeSession({ id: "mine" })), words, { language });
 }
 
 /** A timer that is already due (and its look number), so the next look may delete. */
@@ -152,7 +161,8 @@ const CASES = [
   ["an exited pid without a line end (0.5.5)", DEAD, {}, true],
   ["an exited pid without a line end, 25 h old, computer started since", DEAD, { ownerAge: 25 * HOUR, fileAge: 25 * HOUR }, false],
   ["an exited pid without a line end, 25 h old, with a newer file", DEAD, { ownerAge: 25 * HOUR, fileAge: HOUR }, true],
-  ["an exited pid without a line end, 9 days old, computer running since before", DEAD, { ownerAge: 9 * DAY, fileAge: 9 * DAY, up: 10 * DAY }, true],
+  ["an exited pid without a line end, 9 days old, computer running since before", DEAD, { ownerAge: 9 * DAY, fileAge: 9 * DAY, up: 10 * DAY }, "by itself"],
+  ["the same, and a process runs whose pid it begins with", DEAD, { ownerAge: 9 * DAY, fileAge: 9 * DAY, up: 10 * DAY, running: 9999 }, true],
   ["an exited process, computer running since before", GONE, { ownerAge: 9 * DAY, fileAge: 9 * DAY, up: 10 * DAY }, false],
   ["a running pid without a line end, 9 days old", process.ppid, { ownerAge: 9 * DAY, fileAge: 9 * DAY }, true],
   ["no owner file", null, {}, false],
@@ -172,13 +182,17 @@ const CASES = [
 
 for (const [cleanup, run] of Object.entries(CLEANUPS)) {
   test(`${cleanup}: the owner rule`, async (t) => {
-    for (const [name, owner, ages, kept] of CASES) {
+    for (const [name, owner, ages, when] of CASES) {
+      // "by itself": only a cleanup nobody has just confirmed keeps it.
+      const kept = when === "by itself" ? !cleanup.startsWith("purge ended") : when;
       await t.test(`${name} → ${kept ? "kept" : "deleted"}`, async () => {
         const w = await world(owner, ages);
         startedAgo(ages.up ?? HOUR);
+        running = ages.running ?? 0;
         try {
           await run(w);
         } finally {
+          running = 0;
           startedAgo(HOUR);
         }
         assert.equal(existsSync(w.cut), kept);
@@ -286,15 +300,51 @@ test("two running 0.5.5 processes mix their pids: kept, also when both are quiet
   }
 });
 
-test("0.5.5: the other of two processes with the session open exits last to write: the quiet one keeps its archive", async () => {
-  const w = await world(DEAD, { ownerAge: 3 * DAY, fileAge: 3 * DAY });
+test("mixed pids and a confirmed purge: the last writer is found by its pid, the other one is not", async () => {
+  const w = await world("9726", { ownerAge: 3 * DAY, fileAge: 3 * DAY });
   startedAgo(4 * DAY);
+  const state = (...pids) => ownerState(w.archive, { byHand: true, alive: (pid) => pids.includes(pid) });
   try {
-    await CLEANUPS["purge ended"](w);
+    assert.equal(state(972, 8236), "uncertain");
+    assert.equal(state(972), "uncertain");
+    // The known limit (docs/design.md): 8236 cannot be read off "9726".
+    assert.equal(state(8236), "free");
+    assert.equal(ownerState(w.archive, { alive: (pid) => pid === 8236 }), "uncertain", "no cleanup does it by itself");
+    for (const file of [w.ownerFile, w.cut]) utimesSync(file, (w.now - 23 * HOUR) / 1000, (w.now - 23 * HOUR) / 1000);
+    assert.equal(state(), "uncertain", "touched in the last 24 hours");
   } finally {
     startedAgo(HOUR);
   }
-  assert.equal(existsSync(w.cut), true);
+});
+
+test("a process of another user does not make an old pid look used", async () => {
+  const w = await world(DEAD, { ownerAge: 3 * DAY, fileAge: 3 * DAY });
+  const real = process.kill;
+  const answer = (code) => {
+    process.kill = (pid, signal) => {
+      if (pid === 9 && signal === 0) throw Object.assign(new Error(code), { code });
+      return real.call(process, pid, signal);
+    };
+    try {
+      return ownerState(w.archive, { byHand: true });
+    } finally {
+      process.kill = real;
+    }
+  };
+  assert.equal(answer("EPERM"), "free");
+  assert.equal(answer("EINVAL"), "uncertain", "cannot be told");
+});
+
+test("purge ended says why an archive of 0.5.5 is kept, before and after the confirm", async () => {
+  for (const [language, words] of [["en", "Kept 1 archive(s) left by an older Strata"], ["zh", "保留了 1 个旧版 Strata"]]) {
+    for (const command of ["purge ended", "purge ended confirm", "purge ended archived", "purge ended archived confirm"]) {
+      const w = await world(DEAD);
+      assert.ok(purge(w, command, language).text.includes(words), command);
+      assert.ok(existsSync(w.cut));
+      const other = await world(process.ppid);
+      assert.ok(!purge(other, command, language).text.includes(words), "one in use is not one of them");
+    }
+  }
 });
 
 // ------------------------------------------------------------------ real processes
