@@ -1506,3 +1506,57 @@ test("r2 2: the gate looks again as soon as the backend is first confirmed", asy
     delete process.env.STRATA_SHADOW_DIR;
   }
 });
+
+// ------------------------------------------------------------------ review round 3: profile-scoped breaks; retries never hold the process
+
+test("r3 1: a break goes to this profile's own root, not another profile's in the same DSH_HOME", async () => {
+  resetFollowState();
+  const w = world();
+  for (let i = 0; i < 12; i++) await tracked(w, `sess-p1f${i}`);
+  const a = await tracked(w, "sess-p1a");
+  const other = world();
+  await tracked(other, "sess-p1other");
+  w.deleteSession(a);
+  await w.sweep(1_000, { profile: "pa" });
+  await followDeletedSessions(other.ctx, w.archiveRoot, { now: 1_000 + HOUR, profile: "pb", serviceRetries: 0 });
+  const r = await followDeletedSessions(w.noService, w.archiveRoot, { now: 2 * HOUR, profile: "pa", serviceRetries: 0 });
+  assert.equal(r.reason, "service-unavailable");
+  await w.sweep(1_000 + 25 * HOUR, { profile: "pa" });
+  assert.ok(kept(a), "pa's own root got the break");
+});
+
+test("r3 1: with no profile name, every root this DSH_HOME recorded gets the break", async () => {
+  resetFollowState();
+  const w = world();
+  for (let i = 0; i < 12; i++) await tracked(w, `sess-p2f${i}`);
+  const a = await tracked(w, "sess-p2a");
+  const other = world();
+  await tracked(other, "sess-p2other");
+  w.deleteSession(a);
+  await w.sweep(1_000, { profile: "pa" });
+  await followDeletedSessions(other.ctx, w.archiveRoot, { now: 1_000 + HOUR, profile: "pb", serviceRetries: 0 });
+  await followDeletedSessions(w.noService, w.archiveRoot, { now: 2 * HOUR, profile: "", serviceRetries: 0 });
+  await w.sweep(1_000 + 25 * HOUR, { profile: "pa" });
+  assert.ok(kept(a));
+});
+
+test("r3 2: service retries stop when asked and never keep the process alive", async () => {
+  resetFollowState();
+  const w = world();
+  const stop = { aborted: false };
+  const started = Date.now();
+  const pending = followDeletedSessions(w.noService, w.archiveRoot, { now: 1_000, serviceRetries: 3, serviceRetryMs: 5_000, signal: stop });
+  setTimeout(() => { stop.aborted = true; }, 10);
+  const r = await pending;
+  assert.equal(r.reason, "stopped");
+  assert.ok(Date.now() - started < 2_000, "returns without waiting out the retries");
+  assert.ok(!existsSync(join(w.archiveRoot, STATE_FILE)), "no break recorded");
+
+  const { spawnSync } = await import("node:child_process");
+  const url = new URL("../lib/follow.js", import.meta.url).href;
+  const code = `import(${JSON.stringify(url)}).then((F) => { F.followDeletedSessions({ get: () => undefined }, ${JSON.stringify(w.archiveRoot)}, { serviceRetries: 3, serviceRetryMs: 20000 }); });`;
+  const t = Date.now();
+  const out = spawnSync(process.execPath, ["--input-type=module", "-e", code], { timeout: 15_000 });
+  assert.equal(out.status, 0, String(out.stderr));
+  assert.ok(Date.now() - t < 10_000, "the process exits without waiting for the retry timer");
+});
