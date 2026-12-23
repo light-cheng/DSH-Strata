@@ -46,6 +46,19 @@ if (role === "owner-engine") {
   await new Promise((resolve) => process.once("message", resolve));
   for (let i = 0; i < count; i += 1) recordCard(dir, `cut-${key}-${i}`, { seqs: [i], toolCallIds: [`call-${key}-${i}`] });
   process.send("done", () => process.exit(0));
+} else if (role === "cards-steady") {
+  // Distinct cards one after another until told to stop, then report how many and exit (card-index-aside.test.mjs).
+  const { recordCard } = await import("../../../lib/archive.js");
+  let stop = false;
+  let i = 0;
+  process.once("message", () => (stop = true));
+  process.send("go");
+  while (!stop) {
+    recordCard(dir, `cut-${key}-${i}`, { seqs: [i], toolCallIds: [] });
+    i += 1;
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  process.send(i, () => process.exit(0));
 } else if (role === "cards-last") {
   // One card while another process holds the lock, then exit normally when told (card-index-concurrent.test.mjs).
   const { recordCard } = await import("../../../lib/archive.js");
