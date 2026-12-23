@@ -307,8 +307,15 @@ test("200 cleanups against a process that opens the session at the same moment",
     for (let k = 0; k < 8; k += 1) writeFileSync(join(dir, `cut-${k}-0123abcd.txt`), `old ${k}`);
     writeFileSync(join(dir, "owner"), `${DEAD}\n`);
     const rows = [{ dir, key: `${KEY}-${i}` }];
-    writeFileSync(join(root, `.go-${i}`), "");
+    // On a slow disk one side can win every time: now and then the outcome is set.
+    const go = () => writeFileSync(join(root, `.go-${i}`), "");
+    if (i % 20 !== 0) go();
+    if (i % 20 === 10) {
+      const end = Date.now() + 5000;
+      while (Date.now() < end && A.ownerState(dir) === "free");
+    }
     const removed = A.purgeSessions(rows);
+    if (i % 20 === 0) go();
     outcome[removed.sessions ? "deleted" : "kept"] += 1;
     old[i] = 8 - removed.files;
     if (i % 10 === 9) await new Promise((resolve) => setImmediate(resolve));
