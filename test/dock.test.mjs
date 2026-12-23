@@ -151,4 +151,22 @@ test("settings page client: zh / en parity, defaults match the Config, save and 
   assert.equal(draftProblem({ ...initial, mode: "custom", autoFoldPct: 60, autoFoldForcePct: 50 }), "linesOrder");
   assert.equal(draftProblem({ ...initial, mode: "custom", autoFoldTargetPct: 55 }), "linesOrder");
   assert.equal(draftProblem({ ...initial, mode: "cost", autoFoldPct: 60, autoFoldForcePct: 50 }), "", "advanced values only checked in custom");
+  // Token cap (#36): off by default, 64K floor, the switch fills in 180000, the derived lines.
+  const { capLines, CAP } = mod.__test;
+  assert.equal(initial.autoFoldMaxTokens, 0);
+  assert.equal(CAP.suggested, 180000);
+  assert.equal(draftProblem({ ...initial, autoFoldMaxTokens: 63999 }), "capTooSmall");
+  assert.equal(draftProblem({ ...initial, autoFoldMaxTokens: 64000 }), "");
+  assert.equal(draftProblem({ ...initial, autoFoldMaxTokens: 0 }), "");
+  assert.equal(draftProblem({ ...initial, autoFoldMaxTokens: "1.5e5x" }), "invalidNumber");
+  assert.deepEqual({ ...capLines(180000) }, { cap: "180K", fold: "180K", force: "216K", hard: "234K", target: "108K", min: "64K" });
+  assert.deepEqual(JSON.parse(JSON.stringify(saveOps({ ...initial, autoFoldMaxTokens: "180000" }, initial))), [{ op: "set", path: ["autoFoldMaxTokens"], value: 180000 }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(saveOps({ ...initial }, { ...initial, autoFoldMaxTokens: 180000 }))), [{ op: "unset", path: ["autoFoldMaxTokens"] }], "off unsets it");
+  assert.match(settingsZh.capHint, /默认关闭/);
+  assert.match(settingsZh.capHint, /只在一轮结束时折叠/);
+  assert.match(settingsEn.capHint, /only at the end of a turn/);
+  for (const text of [settingsZh.capDerived, settingsEn.capDerived]) assert.match(text, /\{target\}/);
+  assert.match(settingsZh.capDerived, /约 \{target\}/);
+  assert.match(settingsZh.capExample, /180000 → 180K \/ 216K \/ 234K/);
+  assert.doesNotMatch(settingsZh.capExample + settingsEn.capExample, /100K|120K/, "no numbers for the 200K window");
 });

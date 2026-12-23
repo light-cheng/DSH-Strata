@@ -348,3 +348,47 @@ test("T15 strataBudget.lines: forcePct is the capped hard line; keys and compat 
   const off = createBudget({ layers: () => [layer] }, readSettings({}, {}));
   assert.equal(off.lines({ id: "nobody" }).forcePct, 0.75);
 });
+
+// ------------------------------------------------------------------ T14: texts
+
+test("T14 dock hover and /strata detail: capped lines read as tokens; off reads exactly as before", async () => {
+  const { plainStatus } = await import("../lib/plain.js");
+  const { recordUsage } = await import("../lib/activity.js");
+  const { translator, runCommand } = await import("../lib/command.js");
+  const zh = translator("zh-CN");
+  const en = translator("en");
+  const id = `t14-${Math.random().toString(16).slice(2)}`;
+  recordUsage(id, { totalTokens: 39_000, window: 1_000_000, requests: 3, route: { maxTokens: 16_000 } });
+  const off = plainStatus(id, zh, { settings: readSettings({}, {}) });
+  assert.equal(off.hover.at(-1) === undefined ? "" : off.hover.find((line) => line.startsWith("下次")), "下次：可折叠内容每再多约 50.0K，提醒模型折叠一次；占用过了 50% 且有 2 次提醒没回应，或涨到 60%，就在轮末自动整理");
+  const on = plainStatus(id, zh, { settings: withCap({}, 180_000) });
+  assert.equal(on.hover.find((line) => line.startsWith("下次")), "下次：可折叠内容每再多约 50.0K，提醒模型折叠一次；占用过了 180.0K 且有 2 次提醒没回应，或涨到 216.0K，就在轮末自动整理");
+  assert.match(plainStatus(id, en, { settings: withCap({}, 180_000) }).hover.find((line) => line.startsWith("Next")), /past 180\.0K .* at 216\.0K/);
+
+  // /strata detail on a 1M session with the cap set directly on the layer.
+  const s = setup(180_000);
+  conversation(s.session);
+  s.layer.state(s.agent).window = 1_000_000;
+  const detailZh = runCommand(s.layer, s.agent, "detail", { language: "zh-CN" }).text;
+  assert.match(detailZh, /轮末超过 180\.0K 且连续 2 次提醒没有回应，或超过 216\.0K 时/);
+  assert.match(detailZh, /折叠上限 180\.0K 生效：硬强制线 234\.0K/);
+  assert.match(detailZh, /或占用超过 234\.0K（强制线，兜底）/);
+  const detailEn = runCommand(s.layer, s.agent, "detail", { language: "en" }).text;
+  assert.match(detailEn, /token cap 180\.0K in effect: hard force line 234\.0K/);
+  // Set but not applying on a 200K window; below the floor, said so.
+  const small = setup(300_000);
+  conversation(small.session);
+  small.layer.state(small.agent).window = 200_000;
+  assert.match(runCommand(small.layer, small.agent, "detail", { language: "zh-CN" }).text, /折叠上限 300\.0K 已设置，但这个窗口按百分比算出的线更低，没有生效/);
+  const floor = setup(0);
+  Object.assign(floor.layer.settings, withCap({}, 20_000));
+  conversation(floor.session);
+  floor.layer.state(floor.agent).window = 1_000_000;
+  assert.match(runCommand(floor.layer, floor.agent, "detail", { language: "zh-CN" }).text, /填的上限 20\.0K 低于最小值，按 64\.0K 算/);
+  // Off: no cap wording at all.
+  const plain = setup(0);
+  conversation(plain.session);
+  plain.layer.state(plain.agent).window = 1_000_000;
+  assert.doesNotMatch(runCommand(plain.layer, plain.agent, "detail", { language: "zh-CN" }).text, /折叠上限/);
+  assert.match(runCommand(plain.layer, plain.agent, "detail", { language: "zh-CN" }).text, /或占用超过 75%（强制线，兜底）/);
+});

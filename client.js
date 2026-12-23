@@ -682,6 +682,7 @@ window.__ModuleLoader__.load({
       protectedTailPct: 10,
       midTurnFold: false,
       midTurnCurrent: false,
+      autoFoldMaxTokens: 0,
       archiveDir: '',
       archiveMaxMB: 1024,
       archiveCapMB: 0,
@@ -690,7 +691,13 @@ window.__ModuleLoader__.load({
       takeOverChatPreset: false,
     }
     const FIELDS = Object.keys(DEFAULTS)
-    const NUMBERS = ['autoFoldPct', 'autoFoldForcePct', 'autoFoldTargetPct', 'protectedTailPct', 'archiveMaxMB', 'archiveCapMB', 'archiveKeepDays']
+    const NUMBERS = ['autoFoldPct', 'autoFoldForcePct', 'autoFoldTargetPct', 'protectedTailPct', 'autoFoldMaxTokens', 'archiveMaxMB', 'archiveCapMB', 'archiveKeepDays']
+    // Token cap (issue #36): one number C, the fold line; the other lines follow (lib/settings.js CAP, same values).
+    const CAP = { forceRatio: 1.2, hardRatio: 1.3, targetRatio: 0.6, minTokens: 64000, suggested: 180000 }
+    const fill = (text, vars) => String(text).replace(/\{(\w+)\}/g, (all, key) => (vars[key] ?? all))
+    const capK = (n) => `${Math.round(n / 1000)}K`
+    /** The lines a cap gives on a window large enough for it to apply (the target leaves fixed overhead out, hence "about"). */
+    const capLines = (cap) => ({ cap: capK(cap), fold: capK(cap), force: capK(cap * CAP.forceRatio), hard: capK(cap * CAP.hardRatio), target: capK(cap * CAP.targetRatio), min: capK(CAP.minTokens) })
 
     const settingsEn = {
       title: 'Strata settings',
@@ -703,6 +710,12 @@ window.__ModuleLoader__.load({
       modeQualityHint: 'Keeps the context small: auto-fold line 25%, force line 35%, target 15%, protected tail at most 10%, mid-turn digests on. More cache misses, sharper context.',
       modeCustomHint: 'Set the lines yourself below. Applies immediately.',
       modeApplies: 'Applies immediately (next turn end or step). On small windows the lines are lowered below DSH’s official summary line; /strata detail shows it.',
+      cap: 'Token cap',
+      capHint: 'Off by default: the lines follow the window percentages above. On: enter a token count, and Strata folds once the context reaches it, even when the percentage line is higher; the force line and target follow. For models with a large window that charge more past a token count. Every mode. Cost first folds only at the end of a turn, so one turn that reads a lot can still pass it. Applies immediately.',
+      capTokens: 'Fold at (tokens)',
+      capDerived: 'With {cap}: fold line {fold}, force line {force}, target about {target}; above {hard} folds land whatever the cache cost.',
+      capExample: 'Example: a 1M model that charges double past 272K, cap 180000 → 180K / 216K / 234K. A 200K-window model keeps its percentage lines, which are lower. /strata detail shows the lines of each session.',
+      capTooSmall: 'The cap must be at least {min} tokens. To turn it off, use the switch.',
       advanced: 'Custom values',
       autoFoldPct: 'Auto-fold line (% of window)',
       autoFoldPctHint: 'At turn end above this, after 2 unanswered reminders (right away when reminders are off), Strata digests the oldest work. Applies immediately.',
@@ -771,6 +784,12 @@ window.__ModuleLoader__.load({
       modeQualityHint: '让上下文保持精简：自动折叠线 25%，强制折叠线 35%，目标 15%，受保护末尾最多 10%，开启轮中摘要。缓存未命中多一些，上下文更干净。',
       modeCustomHint: '在下面自己设置各条线。立即生效。',
       modeApplies: '立即生效（下一次轮末或下一步）。窗口较小时，各条线会自动降到 DSH 官方摘要触发线之下；/strata detail 里能看到。',
+      cap: '折叠上限（按 token 数）',
+      capHint: '默认关闭：各条线按上面的窗口百分比算。打开后填一个 token 数，上下文到这个数就折叠，即使百分比算出来的线更高；强制折叠线和折叠目标随之推算。适合窗口很大、但超过某个 token 数就涨价的模型。所有模式都生效。默认的成本优先模式只在一轮结束时折叠，一轮里读入很多内容时仍可能越过这个数。立即生效。',
+      capTokens: '到多少 token 就折叠',
+      capDerived: '按 {cap} 推算：折叠线 {fold}，强制折叠线 {force}，折叠目标约 {target}；超过 {hard} 时不再计较缓存成本，直接折叠。',
+      capExample: '例：1M 窗口、超过 272K 就翻倍计价的模型，填 180000 → 180K / 216K / 234K。200K 窗口的模型按百分比算出的线更低，仍按百分比。每个会话实际用的线见 /strata detail。',
+      capTooSmall: '上限至少 {min} token。要关闭请用开关。',
       advanced: '自定义数值（仅在自定义模式下生效）',
       autoFoldPct: '自动折叠线（占窗口 %）',
       autoFoldPctHint: '轮末超过这条线、且连续 2 次提醒没有回应时（提醒关掉时不等提醒），Strata 从最早的内容开始折叠。立即生效。',
@@ -851,6 +870,8 @@ window.__ModuleLoader__.load({
         if (auto < 1 || force < 1 || target < 1 || auto > 95 || force > 95 || target > 95) return 'invalidNumber'
         if (force < auto || target >= auto) return 'linesOrder'
       }
+      const cap = Number(draft.autoFoldMaxTokens)
+      if (cap > 0 && cap < CAP.minTokens) return 'capTooSmall'
       return ''
     }
 
@@ -1006,7 +1027,7 @@ window.__ModuleLoader__.load({
 
       const save = async () => {
         if (problem) {
-          setState({ phase: 'error', message: t(problem) })
+          setState({ phase: 'error', message: fill(t(problem), capLines(CAP.minTokens)) })
           return
         }
         const ops = saveOps(draft, initial)
@@ -1062,6 +1083,22 @@ window.__ModuleLoader__.load({
           ),
           h('p', { className: 'strata-hint' }, t(modeHint)),
           h('p', { className: 'strata-hint' }, t('modeApplies')),
+          h(
+            'div',
+            { className: 'strata-cap', 'data-strata-cap': Number(draft.autoFoldMaxTokens) > 0 ? 'on' : 'off' },
+            h(SToggle, { label: t('cap'), hint: t('capHint'), checked: Number(draft.autoFoldMaxTokens) > 0, disabled: !writable, onChange: (on) => set('autoFoldMaxTokens')(on ? CAP.suggested : 0) }),
+            Number(draft.autoFoldMaxTokens) > 0
+              ? h(
+                  'div',
+                  { className: 'strata-cap-body' },
+                  h(SField, { label: t('capTokens'), hint: null }, h('input', { className: 'strata-input strata-cap-input', type: 'number', min: CAP.minTokens, step: 1000, value: draft.autoFoldMaxTokens, disabled: !writable, onChange: (event) => set('autoFoldMaxTokens')(event.target.value) })),
+                  problem === 'capTooSmall' || problem === 'invalidNumber'
+                    ? h('p', { className: 'strata-error' }, fill(t(problem), capLines(CAP.minTokens)))
+                    : h('p', { className: 'strata-cap-lines' }, fill(t('capDerived'), capLines(Number(draft.autoFoldMaxTokens)))),
+                  h('p', { className: 'strata-hint' }, t('capExample')),
+                )
+              : null,
+          ),
           draft.mode === 'custom'
             ? h(
                 'div',
@@ -1115,6 +1152,10 @@ window.__ModuleLoader__.load({
       .strata-segment:hover{background:var(--dsw-alias-interactive-bg-hover)}
       .strata-segment[data-active="true"]{border-color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-label-primary);font-weight:600}
       .strata-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px}
+      .strata-cap{display:flex;flex-direction:column;gap:10px;border-top:1px solid var(--dsw-alias-border-l1);padding-top:10px}
+      .strata-cap-body{display:flex;flex-direction:column;gap:6px}
+      .strata-cap-input{max-width:220px}
+      .strata-cap-lines{margin:0;font-size:12px;color:var(--dsw-alias-label-primary)}
       .strata-field{display:flex;flex-direction:column;gap:4px;min-width:0}
       .strata-label{font-size:12px;color:var(--dsw-alias-label-secondary);font-weight:500}
       .strata-input{width:100%;box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);padding:7px 9px;font:inherit;font-size:12px;outline:none}
@@ -1194,6 +1235,6 @@ window.__ModuleLoader__.load({
       )
     }
 
-    return { inject: ['slots', 'locale'], apply, __test: { pickEvent, eventLabel, eventSentence, kTokens, observe, pushRecent, startDwell, pauseDwell, resumeDwell, dwellActive, dockState, resetLine, resetOnEnter, SHOW_MS, RECENT_MAX, en, zh, settingsEn, settingsZh, normalise, draftProblem, saveOps, resetOps, DEFAULTS, familyRows, familyTextKey, FamilyCard, FAMILY, SaveBar } }
+    return { inject: ['slots', 'locale'], apply, __test: { pickEvent, eventLabel, eventSentence, kTokens, observe, pushRecent, startDwell, pauseDwell, resumeDwell, dwellActive, dockState, resetLine, resetOnEnter, SHOW_MS, RECENT_MAX, en, zh, settingsEn, settingsZh, normalise, draftProblem, saveOps, capLines, CAP, resetOps, DEFAULTS, familyRows, familyTextKey, FamilyCard, FAMILY, SaveBar } }
   },
 })
