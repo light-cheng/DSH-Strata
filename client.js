@@ -696,7 +696,6 @@ window.__ModuleLoader__.load({
     const CAP = { forceRatio: 1.2, hardRatio: 1.3, targetRatio: 0.6, minTokens: 64000, suggested: 180000 }
     const fill = (text, vars) => String(text).replace(/\{(\w+)\}/g, (all, key) => (vars[key] ?? all))
     const capK = (n) => `${Math.round(n / 1000)}K`
-    /** The lines a cap gives on a window large enough for it to apply (the target leaves fixed overhead out, hence "about"). */
     /** The cap is off only as the number 0 (the switch, or a saved config); anything typed in the box ('' or '0' included) keeps it on. */
     const capOn = (value) => value !== 0 && value !== undefined && value !== null
     /** The cap box's own problem: '' while off or valid. */
@@ -706,6 +705,7 @@ window.__ModuleLoader__.load({
       if (String(value).trim() === '' || !Number.isInteger(n) || n < 0) return 'invalidNumber'
       return n < CAP.minTokens ? 'capTooSmall' : ''
     }
+    /** The lines a cap gives on a window large enough for it to apply (the target leaves fixed overhead out, hence "about"). */
     const capLines = (cap) => ({ cap: capK(cap), fold: capK(cap), force: capK(cap * CAP.forceRatio), hard: capK(cap * CAP.hardRatio), target: capK(cap * CAP.targetRatio), min: capK(CAP.minTokens) })
 
     const settingsEn = {
