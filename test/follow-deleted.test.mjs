@@ -890,7 +890,7 @@ test("ocr 12: a folder is claimed when first used; a different id there is a con
   const dir = join(w.archiveRoot, "xy");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "cut-1-0123abcd.txt"), "xy text");
-  claimSourceFolder("xy", dir);
+  claimSourceFolder("xy", dir, w.sessionsRoot);
   const s = w.session("x.y");
   const out = await recordSessionSource(w.ctx, "x.y", dir);
   assert.equal(out.reason, "conflict");
@@ -1477,4 +1477,32 @@ test("r2 21: a cancel that can be written neither as a removal nor a cancel file
   await w.sweep(1_000 + 24 * HOUR);
   await w.sweep(1_000 + 25.5 * HOUR);
   assert.ok(kept(a), "the old 23 h are not reused");
+});
+
+test("r2 2: the gate looks again as soon as the backend is first confirmed", async () => {
+  resetFollowState();
+  const w = world();
+  // The only recorded session is gone, so a restarted process cannot confirm the backend from it.
+  const a = await tracked(w, "sess-r2ga");
+  w.deleteSession(a);
+  await w.sweep(Date.now() - 26 * HOUR);
+  resetFollowState();
+  process.env.STRATA_SHADOW_DIR = w.archiveRoot;
+  const handlers = new Map();
+  const disposers = [];
+  const ctx = { ...w.ctx, get: w.ctx.get, logger: w.ctx.logger, on: (name, fn) => handlers.set(name, fn), effect: (fn) => disposers.push(fn()), provide: () => {}, plugin: () => {}, inject: () => {} };
+  try {
+    const { default: StrataGate } = await import("../gate.js");
+    new StrataGate(ctx, {});
+    handlers.get("loader/volatile-update")?.();
+    await settle();
+    assert.ok(kept(a), "not confirmed yet: nothing happens");
+    const b = w.session("sess-r2gb");
+    assert.equal((await recordSessionSource(w.ctx, b.id, b.archive)).written, true);
+    for (let i = 0; i < 50 && kept(a); i++) await settle();
+    assert.ok(!existsSync(a.archive), "the first confirmation triggered a look");
+  } finally {
+    for (const d of disposers) try { d?.(); } catch {}
+    delete process.env.STRATA_SHADOW_DIR;
+  }
 });
