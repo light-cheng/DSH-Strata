@@ -95,6 +95,11 @@ function fold(dir, id, number, summary) {
 }
 const result = (call, content = `output of ${call}`) => ({ type: "tool/result", data: { message: { toolCallId: call, content }, turn: 1 } });
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+/** As a process that has exited leaves it. */
+const abandon = (dir) => {
+  writeFileSync(join(dir, "owner"), `${DEAD}\n`);
+  rmSync(join(dir, `owner.${process.pid}`));
+};
 const contents = (dir) => Object.fromEntries(readdirSync(dir).sort().map((name) => [name, readFileSync(join(dir, name), "utf8")]));
 
 test("an id that loses no character has the folder name it always had", () => {
@@ -156,7 +161,7 @@ for (const [name, owned] of [["with a text that names it", true], ["with raw bac
       await settle();
     });
     assert.equal(dirname(path) === plain, !owned);
-    writeFileSync(join(dirname(path), "owner"), `${DEAD}\n`);
+    abandon(dirname(path));
     await w.gone(second);
     const now = contents(plain);
     for (const [file, body] of Object.entries(before)) assert.equal(now[file], body, file);
@@ -353,7 +358,7 @@ test("a hashed folder is followed, expires and is counted like any other", async
   const dir = sessionDir(w.archiveRoot, "hash.ed");
   assert.equal(readSource(dir)?.sessionId, "hash.ed");
   assert.ok(A.listSessionArchives(w.archiveRoot).some((row) => row.dir === dir && row.bytes > 0));
-  writeFileSync(join(dir, "owner"), `${DEAD}\n`);
+  abandon(dir);
   assert.equal(await w.gone("hash.ed"), 1);
   assert.equal(existsSync(dir), false);
   text(dir, "hash.ed", "old");

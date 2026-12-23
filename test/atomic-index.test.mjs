@@ -178,7 +178,7 @@ test("an index that cannot be read is not written over", async () => {
   const dir = folder();
   seed(dir);
   const before = readFileSync(cards(dir), "utf8");
-  await withFs({ readFileSync: (real) => (path, ...rest) => {
+  await withFs({ openSync: (real) => (path, ...rest) => {
     if (String(path) === cards(dir)) throw failure("EACCES");
     return real(path, ...rest);
   } }, () => A.recordCard(dir, "cut-1-aaaaaaaa", { seqs: [1], toolCallIds: [] }));
