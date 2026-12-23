@@ -43,6 +43,7 @@ function world({ backend = "jsonl" } = {}) {
   let statError = null;
   let statHook = null;
   let loadedThrows = false;
+  let loadedHook = null;
   const logPathOf = (id, cwd = "/work/proj") => join(sessionsRoot, projectKey(cwd), encodeSegment(id), "session.v3.jsonl");
   const findLog = (id) => {
     for (const project of readdirSync(sessionsRoot)) {
@@ -69,7 +70,7 @@ function world({ backend = "jsonl" } = {}) {
     logger: { info: (l) => logs.push(`info ${l}`), warn: (l) => logs.push(`warn ${l}`) },
     get(name) {
       if (name === "sessionPersistence") return persistence;
-      if (name === "sessions") return { get: (id) => { if (loadedThrows) throw new Error("registry"); return loaded.get(id); } };
+      if (name === "sessions") return { get: (id) => { if (loadedThrows) throw new Error("registry"); if (loadedHook) { const v = loadedHook(id); if (v !== undefined) return v; } return loaded.get(id); } };
       return undefined;
     },
   };
@@ -78,6 +79,7 @@ function world({ backend = "jsonl" } = {}) {
     failStat(error) { statError = error; },
     hookStat(fn) { statHook = fn; },
     throwLoaded(on) { loadedThrows = on; },
+    hookLoaded(fn) { loadedHook = fn; },
     /** A DSH session on disk plus its Strata archive (as a past process left it). */
     session(id, { cwd, owner = 999999 } = {}) {
       const log = logPathOf(id, cwd);
@@ -994,4 +996,123 @@ test("ocr 16: ownerState tells free, here, elsewhere and uncertain; uncertain ow
   await w.sweep(1_000);
   await w.sweep(1_000 + 2 * RECHECK_MS);
   assert.ok(kept(a));
+});
+
+// ------------------------------------------------------------------ review round 2: every archive entry claims and records; recheck right before each delete
+
+async function withEngine(w, fn) {
+  process.env.STRATA_SHADOW_DIR = w.archiveRoot;
+  try {
+    const { default: Engine } = await import("../index.js");
+    const { fakeContext } = await import("./helpers/fake-dsh.mjs");
+    const engine = new Engine(fakeContext({ services: { sessionPersistence: w.persistence } }), {});
+    return await fn(engine);
+  } finally {
+    delete process.env.STRATA_SHADOW_DIR;
+  }
+}
+const toolEvent = (id, text = "raw tool text") => ({ type: "tool/result", data: { message: { toolCallId: id, content: text }, turn: 1 } });
+const settle = () => new Promise((r) => setTimeout(r, 20));
+
+test("entry: raw capture claims the folder; a sanitize twin that only saved raw text is a conflict", async () => {
+  resetFollowState();
+  const w = world();
+  const s = await tracked(w, "x.y");
+  await withEngine(w, async (engine) => {
+    const record = engine.captureOne({ id: "xy" }, toolEvent("t-xy-1"));
+    assert.equal(record.ok, true, "the capture itself still works");
+    await settle();
+  });
+  assert.equal(readSource(s.archive), null, "x.y's archive is no longer followed");
+  w.deleteSession(s);
+  resetFollowState();
+  const anchor = await tracked(w, "sess-e1anchor");
+  for (let i = 0; i < 12; i++) await tracked(w, `sess-e1f${i}`);
+  await w.sweep(1_000);
+  await w.sweep(1_000 + 2 * RECHECK_MS);
+  assert.ok(existsSync(join(s.archive, readdirSync(s.archive).find((n) => n.startsWith("raw-")))), "xy's raw text survives");
+  assert.ok(anchor);
+});
+
+test("entry: raw capture of the same id under another root marks a conflict", async () => {
+  resetFollowState();
+  const a = world();
+  const s = await tracked(a, "sess-e2");
+  const b = world();
+  b.session("sess-e2");
+  await withEngine({ ...b, archiveRoot: a.archiveRoot }, async (engine) => {
+    engine.captureOne({ id: "sess-e2" }, toolEvent("t-e2"));
+    await settle();
+  });
+  assert.equal(readSource(s.archive), null);
+});
+
+test("entry: a session that only ever saved raw text gets a source; so does ensureArchiveDir", async () => {
+  resetFollowState();
+  const w = world();
+  const s = w.session("sess-e3raw");
+  const e = w.session("sess-e3ens");
+  await withEngine(w, async (engine) => {
+    engine.captureOne({ id: "sess-e3raw" }, toolEvent("t-e3"));
+    engine.ensureArchiveDir("sess-e3ens");
+    await settle();
+  });
+  assert.equal(readSource(s.archive)?.sessionDir, s.sessionDir);
+  assert.equal(readSource(e.archive)?.sessionDir, e.sessionDir);
+});
+
+test("entry: raw capture asks DSH at most once a minute per session and never fails over the claim", async () => {
+  resetFollowState();
+  const w = world();
+  let stats = 0;
+  w.hookStat(async (id) => { if (id === "sess-e4") stats += 1; });
+  await withEngine(w, async (engine) => {
+    for (let i = 0; i < 30; i++) {
+      assert.equal(engine.captureOne({ id: "sess-e4" }, toolEvent(`t-e4-${i}`)).ok, true);
+      await new Promise((r) => setImmediate(r));
+    }
+    await settle();
+    assert.equal(stats, 1, "not on disk yet: one lookup, then wait");
+    // A source.json that cannot be read as a file: the claim fails, the capture does not.
+    const dir = join(w.archiveRoot, "sess-e4b");
+    mkdirSync(join(dir, SOURCE_FILE), { recursive: true });
+    assert.equal(engine.captureOne({ id: "sess-e4b" }, toolEvent("t-e4b")).ok, true);
+  });
+  w.hookStat(null);
+});
+
+test("delete: each archive is checked again right before its own delete", async () => {
+  resetFollowState();
+  const w = world();
+  for (let i = 0; i < 12; i++) await tracked(w, `sess-d1f${i}`);
+  const a = await tracked(w, "sess-d1a");
+  const b = await tracked(w, "sess-d1b");
+  w.deleteSession(a);
+  w.deleteSession(b);
+  await w.sweep(1_000);
+  // b is loaded again by the time a's archive is gone.
+  w.hookLoaded((id) => (id === "sess-d1b" && !existsSync(a.archive) ? {} : undefined));
+  const r = await w.sweep(1_000 + 25 * HOUR);
+  w.hookLoaded(null);
+  assert.equal(r.deleted, 1);
+  assert.ok(!existsSync(a.archive));
+  assert.ok(kept(b));
+});
+
+test("delete: an error midway counts what was deleted, keeps the rest and adds no time", async () => {
+  resetFollowState();
+  const w = world();
+  for (let i = 0; i < 12; i++) await tracked(w, `sess-d2f${i}`);
+  const a = await tracked(w, "sess-d2a");
+  const b = await tracked(w, "sess-d2b");
+  w.deleteSession(a);
+  w.deleteSession(b);
+  await w.sweep(1_000);
+  w.hookLoaded((id) => { if (id === "sess-d2b" && !existsSync(a.archive)) throw new Error("registry"); return undefined; });
+  const r = await w.sweep(1_000 + 25 * HOUR);
+  w.hookLoaded(null);
+  assert.equal(r.deleted, 1, "a was deleted and is counted");
+  assert.equal(r.kept, "io-error");
+  assert.ok(kept(b));
+  assert.equal(timer(b).accrued, 0, "this look's time is not added");
 });
