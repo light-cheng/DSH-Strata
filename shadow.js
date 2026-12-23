@@ -130,7 +130,8 @@ export function listShadowEntries(dir, alive = pidAlive, now = Date.now()) {
       } catch {}
       continue;
     }
-    if (!entry.isDirectory()) continue;
+    // "." names are no sessions: `.state`, and folders a cleanup has aside (lib/aside.js).
+    if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
     const live = ownerState(path, { alive, now }) !== "free";
     for (const file of listPluginShadows(path)) {
       // The folder decides whose file it is; a text's first line never overrides it.

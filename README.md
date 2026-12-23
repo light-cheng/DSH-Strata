@@ -163,6 +163,8 @@ Read-only figures live in `/strata detail`: mode and where it came from, window 
 - `owner` is empty or holds no process id: treated as in use. It becomes a leftover, and no longer protects the archive, only once `owner` and every other file in the folder (Strata's own records aside: `source.json`, `missing.json`, temp files and an index backup) have been untouched for 24 hours.
 - `owner` cannot be read (no permission, locked by another program), or the system cannot tell whether its process runs: treated as in use, with no time limit.
 
+If another DSH starts writing to a session just as its archive is being removed by keep days, `/strata purge ended` or following deleted sessions, the archive is kept and nothing just written is lost. While it checks, the cleanup renames the folder to `.purge-…` in the archive folder; one left behind by a crash is put back by the next cleanup or session.
+
 To clear such an archive by hand, first make sure no DSH has that session open. Then delete the session's folder in the archive folder, or delete only its `owner` file and run `/strata purge ended`.
 
 A write that was cut off can leave a `<name>.tmp-<pid>-<hex>` file. Strata removes it once its process has exited and it is over an hour old. If a session's card index is found broken, it is kept as `cards.json.bad` and rebuilt from the session log as far as possible; cards and originals are not affected. Two DSH processes writing one session's card index take turns through a short-lived `cards.json.lock`; a lock left by a process that was killed is broken at once. Purging the archive removes all of these.

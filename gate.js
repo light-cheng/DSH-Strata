@@ -5,7 +5,7 @@ import { createBudget } from "./lib/budget.js";
 import { pageConfig, setPageConfig, readSettings } from "./lib/settings.js";
 import { checkSettingsReset, profileDirOf } from "./lib/reset.js";
 import { profileName, stateDir } from "./lib/state.js";
-import { archiveRootFor, archiveTotals, endedArchives, purgeSessions, sweepArchiveTemps } from "./lib/archive.js";
+import { archiveRootFor, archiveTotals, endedArchives, purgeSessions, recoverAside, sweepArchiveTemps } from "./lib/archive.js";
 import { sweepTemps } from "./lib/atomic.js";
 import { pidAlive } from "./lib/owner.js";
 import { followDeletedSessions, onRootConfirmed } from "./lib/follow.js";
@@ -271,6 +271,7 @@ const UPKEEP_MS = 6 * 60 * 60 * 1000;
 export function archiveUpkeep(settings = readSettings(), logger = undefined, now = Date.now()) {
   const root = archiveRootFor(settings);
   const result = { root, removed: null, totals: null, overCap: false };
+  recoverAside(root);
   if (settings.archiveKeepDays > 0) {
     // Upkeep cannot see which sessions this process has open: keep every one it owns.
     const rows = endedArchives(root, { olderThanMs: settings.archiveKeepDays * DAY, now, keepOwnedHere: true });

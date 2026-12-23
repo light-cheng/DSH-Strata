@@ -233,6 +233,42 @@ test("temp files and an index backup are not content for the 20% threshold", asy
   assert.equal(report.blocked, false);
 });
 
+// ------------------------------------------------------------------ changed at the moment of the delete
+
+for (const [name, change] of Object.entries({
+  "the session file is back": (w) => w.up("gone"),
+  "the session was written to by a process that has exited": (w, aside) => writeFileSync(join(aside, "cut-2-0123abcd.txt"), "new"),
+  "another process recorded a cancellation": (w) => {
+    const state = w.json(".follow-state.json");
+    state.folders.gone = { ...state.folders.gone, cancel: state.seq };
+    writeFileSync(join(w.archiveRoot, ".follow-state.json"), JSON.stringify(state));
+  },
+})) {
+  test(`with the folder aside, ${name}: kept, and the wait starts over`, async () => {
+    const w = world();
+    await w.add("stay");
+    await w.add("gone");
+    w.down("gone");
+    await w.look(T0);
+    let done = false;
+    const report = await withFs({ renameSync: (real) => (from, to) => {
+      real(from, to);
+      if (!done && basename(String(to)).startsWith(".purge-")) {
+        done = true;
+        change(w, String(to));
+      }
+    } }, () => w.look(T0 + 25 * HOUR));
+    assert.ok(done, "the delete had begun");
+    assert.equal(report.deleted, 0);
+    assert.equal(readFileSync(w.text("gone"), "utf8"), "original");
+    assert.equal(existsSync(join(w.dir("gone"), "missing.json")), false, "timer cancelled");
+    w.down("gone");
+    await w.look(T0 + 26 * HOUR);
+    assert.equal((await w.look(T0 + 49 * HOUR)).deleted, 0);
+    assert.equal((await w.look(T0 + 51 * HOUR)).deleted, 1);
+  });
+}
+
 // ------------------------------------------------------------------ a cancelled timer never comes back
 
 /** `gone` went missing (`hours` counted), came back while missing.json could not be removed, and is gone again. */
@@ -246,7 +282,7 @@ async function cancelled(hours) {
   else {
     // Due, but the archive file cannot be removed: the timer stays, past its time.
     await withFs({ unlinkSync: (real) => (path) => {
-      if (String(path) === w.text("gone")) throw failure("EBUSY");
+      if (basename(String(path)) === basename(w.text("gone"))) throw failure("EBUSY");
       return real(path);
     } }, () => w.look(T0 + hours * HOUR));
   }

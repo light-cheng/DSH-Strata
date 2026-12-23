@@ -169,6 +169,7 @@
     "keptArchived": "Kept: {sessions} archived session(s) in DSH.",
     "keptUnknown": "Kept: {sessions} session(s) whose DSH archive state could not be read (this profile has no session archive, or it is not ready yet).",
     "includeArchived": "To delete those too: /strata purge ended archived",
+    "kept": "Kept: the archives of {sessions} session(s) found in use, or just changed, at the time of the delete.",
     "incomplete": "{sessions} archive(s) could not be fully removed (a file or folder could not be deleted); they are kept as they are and can be removed again later."
   },
   "purgeUsage": "Usage: /strata purge [confirm] · /strata purge ended [confirm] · /strata purge ended archived [confirm]. Nothing was deleted.",

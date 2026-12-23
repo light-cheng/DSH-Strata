@@ -7,7 +7,7 @@ import { fork } from "node:child_process";
 import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { addAssistantText, addToolRound, addUser, fakeAgent, fakeContext, FakeSession, filler } from "./helpers/fake-dsh.mjs";
@@ -298,11 +298,11 @@ test("purge removes a session's temp files and index backup, and its folder", ()
   const archive = join(root, "purge");
   const dir = join(archive, "sess-a");
   mkdirSync(dir, { recursive: true });
-  for (const name of ["cards.json", "cut-1-0123abcd.txt", "owner", "source.json", "missing.json", BAD]) writeFileSync(join(dir, name), "x");
+  for (const name of ["cards.json", "cut-1-0123abcd.txt", "owner", "source.json", "missing.json", BAD]) writeFileSync(join(dir, name), name === "owner" ? `${DEAD}\n` : "x");
   for (const name of ["cards.json", "owner", "source.json", "missing.json", "fold-f1.json", "raw-0123456789abcdef.txt"]) writeFileSync(join(dir, `${name}.tmp-${DEAD}-0123abcd`), "x");
   const removed = A.purgeSessions(A.listSessionArchives(archive));
   assert.equal(existsSync(dir), false, existsSync(dir) ? readdirSync(dir).join() : "");
-  assert.deepEqual(removed, { sessions: 1, files: 2, bytes: 2, incomplete: 0 }, "only archive files are counted");
+  assert.deepEqual(removed, { sessions: 1, files: 2, bytes: 2, incomplete: 0, kept: 0 }, "only archive files are counted");
 });
 
 test("purge: a temp file that cannot be removed is not an archive file left behind", async () => {
@@ -312,10 +312,10 @@ test("purge: a temp file that cannot be removed is not an archive file left behi
   plant(join(dir, "cut-1-0123abcd.txt"), "x", 2 * HOUR);
   plant(temp, "x", 2 * HOUR);
   const removed = await withFs({ unlinkSync: (real) => (path) => {
-    if (String(path) === temp) throw failure("EBUSY");
+    if (basename(String(path)) === basename(temp)) throw failure("EBUSY");
     return real(path);
   } }, () => A.purgeSessions([{ dir }]));
-  assert.deepEqual(removed, { sessions: 1, files: 1, bytes: 1, incomplete: 0 });
+  assert.deepEqual(removed, { sessions: 1, files: 1, bytes: 1, incomplete: 0, kept: 0 });
   assert.deepEqual(readdirSync(dir), [`missing.json.tmp-${DEAD}-0123abcd`]);
   A.sweepArchiveTemps(archive);
   assert.deepEqual(readdirSync(dir), [], "upkeep gets it later");

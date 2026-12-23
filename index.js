@@ -15,8 +15,8 @@ import { inBatch } from "./lib/marker.js";
 import { isRuntimeSnapshot } from "./lib/stratum.js";
 import { isCancellation, markBusy, recordActivityError, recordActivityRejection, recordUsage } from "./lib/activity.js";
 import { estimateFold, isRejection, kTokens, landingGate, StrataRejection } from "./lib/economics.js";
-import { archiveRootFor, cardIndexFromLog, recordCard, slashPath } from "./lib/archive.js";
-import { claimOwner } from "./lib/owner.js";
+import { archiveRootFor, cardIndexFromLog, recordCard, recoverAside, slashPath } from "./lib/archive.js";
+import { claimOwner, intoFolder } from "./lib/owner.js";
 import { readSettings } from "./lib/settings.js";
 import { readArchiveState } from "./lib/retention.js";
 import { claimSourceFolder, currentSessionRoot, recordSessionSource } from "./lib/follow.js";
@@ -107,7 +107,12 @@ const pinnedRoots = new Map();
 function shadowDirectory(key) {
   if (key === undefined) return archiveRootFor(readSettings());
   const name = String(key);
-  if (!pinnedRoots.has(name)) pinnedRoots.set(name, archiveRootFor(readSettings()));
+  if (!pinnedRoots.has(name)) {
+    const root = archiveRootFor(readSettings());
+    pinnedRoots.set(name, root);
+    // A stopped cleanup may have left this session's archive aside.
+    recoverAside(root);
+  }
   return pinnedRoots.get(name);
 }
 
@@ -181,7 +186,7 @@ function shadowBody(messages) {
 
 function freshShadowFile(kind, key) {
   const dir = sessionDir(shadowDirectory(key), key);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  intoFolder(dir, () => {});
   return join(dir, `${kind}-${Date.now()}-${randomBytes(4).toString("hex")}.txt`);
 }
 
@@ -469,10 +474,7 @@ export default class StrataEngine extends BasicCompactionEngine {
     mkdirSync(root, { recursive: true, mode: 0o700 });
     tightenShadow(root);
     const dir = this.archiveDir(key);
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    try {
-      claimOwner(dir);
-    } catch {}
+    intoFolder(dir, () => {});
     this.noteSessionSource(key, dir);
     return dir;
   }
@@ -694,7 +696,7 @@ export default class StrataEngine extends BasicCompactionEngine {
           const cutSeqs = cutNodes.slice(cutNodes.indexOf(chunk.start), cutNodes.indexOf(chunk.end) + 1);
           await this.commitSelectedSpan(agent, chunk, op);
           try {
-            recordCard(this.archiveDir(state.key), chunk.card?.archiveId, {
+            recordCard(this.ensureArchiveDir(state.key), chunk.card?.archiveId, {
               seqs: cutSeqs,
               toolCallIds: cutSeqs.map((seq) => agent.session.eventAt(seq)?.data?.message?.toolCallId).filter(Boolean),
             }, { rebuild: () => cardIndexFromLog(agent.session), logger: this.ctx.logger });
@@ -982,12 +984,9 @@ export default class StrataEngine extends BasicCompactionEngine {
     } catch {}
     try {
       const dir = sessionDir(shadowDirectory(key), key);
-      try {
-        mkdirSync(dir, { recursive: true, mode: 0o700 });
-        claimOwner(dir);
-      } catch {}
       const record = captureToolResult({
         dir,
+        claim: () => claimOwner(dir),
         toolCallId: id,
         text: messageText(event.data?.message),
         turn: event.data?.turn,
@@ -1055,8 +1054,10 @@ export default class StrataEngine extends BasicCompactionEngine {
     try {
       call = indexToolCalls(session.snapshotEvents?.() || []).get(toolCallId);
     } catch {}
+    const dir = sessionDir(shadowDirectory(key), key);
     const record = repairToolResult({
-      dir: sessionDir(shadowDirectory(key), key),
+      dir,
+      claim: () => claimOwner(dir),
       toolCallId,
       text: messageText(event.data?.message),
       turn: event.data?.turn,
@@ -1141,8 +1142,7 @@ export default class StrataEngine extends BasicCompactionEngine {
     tightenShadow(shadow);
     const file = shadowFilePath(shadowFile, warnKey);
     const dir = sessionDir(shadow, warnKey);
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    claimOwner(dir);
+    intoFolder(dir, () => {});
     const body = shadowFileBody(warnKey, shadowBody(messages));
     const incoming = Buffer.byteLength(body);
     // No cap unless STRATA_SHADOW_MAX_BYTES / _MB or the settings page sets one.
@@ -1178,8 +1178,10 @@ export default class StrataEngine extends BasicCompactionEngine {
     }
     if (rotation.oversize) this.warnShadowOversize(warnKey, cap);
     else if (rotation.overCap) this.warnShadowOverCap(warnKey, rotation.used + incoming, cap);
-    writeFileSync(file, body, { mode: 0o600 });
-    chmodSync(file, 0o600);
+    intoFolder(dir, () => {
+      writeFileSync(file, body, { mode: 0o600 });
+      chmodSync(file, 0o600);
+    });
     if (!existsSync(file)) throw new Error("strata: shadow backup was not written");
     this.noteSessionSource(warnKey, dir);
   }

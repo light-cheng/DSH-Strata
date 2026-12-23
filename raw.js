@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { writeFileAtomic } from "./lib/atomic.js";
+import { intoFolder, newFileWriter } from "./lib/owner.js";
 
 export const PRUNE_MARKER = "[... tool result middle pruned ...]";
 
@@ -80,33 +81,36 @@ export function rawExcerptText(surface, record) {
   return { text: surfaceText, raw: undefined };
 }
 
-export function captureToolResult({ dir, toolCallId, text, turn, name, pathLabel }) {
+/** `claim` puts this process's pid in the folder, before the write and again whenever the folder had to be made anew (lib/owner.js intoFolder). */
+export function captureToolResult({ dir, toolCallId, text, turn, name, pathLabel, claim = () => {} }) {
   if (!toolCallId) return { ok: false, reason: "missing-id", toolCallId: "" };
   const body = String(text ?? "");
   const file = join(dir, rawName(toolCallId));
   if (existsSync(file)) return readExisting(file, toolCallId);
   if (body.includes(PRUNE_MARKER)) return { ok: false, reason: "already-pruned", toolCallId };
   try {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
     const bytes = Buffer.from(body, "utf8");
     const hash = contentHash(bytes);
     const metaPath = `${file}.meta.json`;
-    writeFileSync(file, bytes, { flag: "wx", mode: 0o600 });
-    try {
-      writeFileSync(metaPath, JSON.stringify({
-        toolCallId,
-        bytes: bytes.length,
-        sha256: hash,
-        turn: turn ?? null,
-        name: name || "",
-        label: pathLabel || "",
-      }), { mode: 0o600 });
-    } catch (error) {
+    const writeNew = newFileWriter();
+    intoFolder(dir, () => {
+      writeNew(file, bytes);
       try {
-        unlinkSync(file);
-      } catch {}
-      throw error;
-    }
+        writeFileSync(metaPath, JSON.stringify({
+          toolCallId,
+          bytes: bytes.length,
+          sha256: hash,
+          turn: turn ?? null,
+          name: name || "",
+          label: pathLabel || "",
+        }), { mode: 0o600 });
+      } catch (error) {
+        try {
+          unlinkSync(file);
+        } catch {}
+        throw error;
+      }
+    }, claim);
     return { ok: true, existed: false, path: file, bytes: bytes.length, sha256: hash, toolCallId, label: pathLabel || "" };
   } catch (error) {
     if (error?.code === "EEXIST" && existsSync(file)) return readExisting(file, toolCallId);
@@ -159,7 +163,7 @@ export function rawMeta(previous, toolCallId, bytes) {
  * broken) with `text`, the tool result as it still stands in context. Text
  * that was already pruned is not an original and is refused.
  */
-export function repairToolResult({ dir, toolCallId, text, turn, name, pathLabel }) {
+export function repairToolResult({ dir, toolCallId, text, turn, name, pathLabel, claim = () => {} }) {
   if (!toolCallId) return { ok: false, reason: "missing-id", toolCallId: "" };
   const body = String(text ?? "");
   if (body.includes(PRUNE_MARKER)) return { ok: false, reason: "already-pruned", toolCallId };
@@ -167,11 +171,12 @@ export function repairToolResult({ dir, toolCallId, text, turn, name, pathLabel 
   const existing = existsSync(file) ? readExisting(file, toolCallId) : null;
   if (existing?.ok) return existing;
   try {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
     const bytes = Buffer.from(body, "utf8");
     const meta = { ...rawMeta(null, toolCallId, bytes), turn: turn ?? null, name: name || "", label: pathLabel || "" };
-    writeFileAtomic(file, bytes);
-    writeFileAtomic(`${file}.meta.json`, JSON.stringify(meta));
+    intoFolder(dir, () => {
+      writeFileAtomic(file, bytes);
+      writeFileAtomic(`${file}.meta.json`, JSON.stringify(meta));
+    }, claim);
     return { ok: true, existed: false, repaired: true, path: file, bytes: bytes.length, sha256: meta.sha256, toolCallId, label: meta.label };
   } catch {
     return { ok: false, reason: "unwritable", toolCallId };
