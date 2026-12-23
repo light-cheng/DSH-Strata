@@ -4,8 +4,10 @@ import { registerGuiRoutes } from "./lib/gui-routes.js";
 import { createBudget } from "./lib/budget.js";
 import { pageConfig, setPageConfig, readSettings } from "./lib/settings.js";
 import { checkSettingsReset, profileDirOf } from "./lib/reset.js";
-import { profileName } from "./lib/state.js";
-import { archiveRootFor, archiveTotals, endedArchives, purgeSessions } from "./lib/archive.js";
+import { profileName, stateDir } from "./lib/state.js";
+import { archiveRootFor, archiveTotals, endedArchives, purgeSessions, sweepArchiveTemps } from "./lib/archive.js";
+import { sweepTemps } from "./lib/atomic.js";
+import { pidAlive } from "./lib/owner.js";
 import { followDeletedSessions, onRootConfirmed } from "./lib/follow.js";
 import { createDiagnosisService, DIAGNOSIS_SERVICE, noteConfigConflicts } from "./lib/diagnosis.js";
 import { ARCHIVE_SERVICE, createArchiveService } from "./lib/archive-service.js";
@@ -264,7 +266,7 @@ const UPKEEP_MS = 6 * 60 * 60 * 1000;
  * with archiveKeepDays > 0 (off by default) delete archives of ended sessions
  * untouched for that many days. Sessions archived in DSH expire like any other:
  * the user who sets keep-days asked for it (only `/strata purge ended` keeps
- * archived sessions).
+ * archived sessions). Also removes temp files of exited processes.
  */
 export function archiveUpkeep(settings = readSettings(), logger = undefined, now = Date.now()) {
   const root = archiveRootFor(settings);
@@ -277,6 +279,8 @@ export function archiveUpkeep(settings = readSettings(), logger = undefined, now
       logger?.info?.(`strata: 已删除 ${result.removed.sessions} 个超过 ${settings.archiveKeepDays} 天未使用的会话存档（${(result.removed.bytes / 1048576).toFixed(1)} MB）。`);
     }
   }
+  sweepArchiveTemps(root);
+  sweepTemps(stateDir(), { alive: pidAlive });
   result.totals = archiveTotals(root);
   if (settings.archiveMaxMB > 0 && result.totals.bytes > settings.archiveMaxMB * 1048576) {
     result.overCap = true;
@@ -306,7 +310,7 @@ export default class StrataGate {
         try {
           context = ctx.get?.("profileContext");
         } catch {}
-        checkSettingsReset({ page: pageConfig(), profileDir: profileDirOf(context), profile: profileName(process.env, process.argv, context) });
+        checkSettingsReset({ page: pageConfig(), profileDir: profileDirOf(context), profile: profileName(process.env, process.argv, context), logger: ctx.logger });
       } catch {}
     };
     resetCheck();

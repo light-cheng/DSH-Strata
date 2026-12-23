@@ -15,7 +15,8 @@ import { inBatch } from "./lib/marker.js";
 import { isRuntimeSnapshot } from "./lib/stratum.js";
 import { isCancellation, markBusy, recordActivityError, recordActivityRejection, recordUsage } from "./lib/activity.js";
 import { estimateFold, isRejection, kTokens, landingGate, StrataRejection } from "./lib/economics.js";
-import { archiveRootFor, recordCard, slashPath } from "./lib/archive.js";
+import { archiveRootFor, cardIndexFromLog, recordCard, slashPath } from "./lib/archive.js";
+import { claimOwner } from "./lib/owner.js";
 import { readSettings } from "./lib/settings.js";
 import { readArchiveState } from "./lib/retention.js";
 import { claimSourceFolder, currentSessionRoot, recordSessionSource } from "./lib/follow.js";
@@ -470,7 +471,7 @@ export default class StrataEngine extends BasicCompactionEngine {
     const dir = this.archiveDir(key);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     try {
-      writeFileSync(join(dir, "owner"), String(process.pid), { mode: 0o600 });
+      claimOwner(dir);
     } catch {}
     this.noteSessionSource(key, dir);
     return dir;
@@ -696,7 +697,7 @@ export default class StrataEngine extends BasicCompactionEngine {
             recordCard(this.archiveDir(state.key), chunk.card?.archiveId, {
               seqs: cutSeqs,
               toolCallIds: cutSeqs.map((seq) => agent.session.eventAt(seq)?.data?.message?.toolCallId).filter(Boolean),
-            });
+            }, { rebuild: () => cardIndexFromLog(agent.session), logger: this.ctx.logger });
           } catch {}
           const after = this.ctx.tokenMeter.measure(agent.session).totalTokens;
           reduced = after < before;
@@ -983,7 +984,7 @@ export default class StrataEngine extends BasicCompactionEngine {
       const dir = sessionDir(shadowDirectory(key), key);
       try {
         mkdirSync(dir, { recursive: true, mode: 0o700 });
-        writeFileSync(join(dir, "owner"), String(process.pid), { mode: 0o600 });
+        claimOwner(dir);
       } catch {}
       const record = captureToolResult({
         dir,
@@ -1141,7 +1142,7 @@ export default class StrataEngine extends BasicCompactionEngine {
     const file = shadowFilePath(shadowFile, warnKey);
     const dir = sessionDir(shadow, warnKey);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    writeFileSync(join(dir, "owner"), String(process.pid), { mode: 0o600 });
+    claimOwner(dir);
     const body = shadowFileBody(warnKey, shadowBody(messages));
     const incoming = Buffer.byteLength(body);
     // No cap unless STRATA_SHADOW_MAX_BYTES / _MB or the settings page sets one.

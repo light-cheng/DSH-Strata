@@ -1,6 +1,7 @@
-import { closeSync, openSync, readFileSync, readSync, readdirSync, statSync, unlinkSync } from "node:fs";
+import { closeSync, openSync, readSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { ROTATION_FILE } from "./lib/names.js";
+import { ownerState, pidAlive } from "./lib/owner.js";
 
 const PLUGIN_NAME = ROTATION_FILE;
 const SESSION_MARK = /^# strata-session (\S+)/;
@@ -19,26 +20,6 @@ export function sanitizeSessionKey(key) {
 
 export function sessionDir(root, key) {
   return join(root, sanitizeSessionKey(key));
-}
-
-function ownerPid(dir) {
-  try {
-    const text = readFileSync(join(dir, "owner"), "utf8").trim();
-    const pid = Number(text);
-    return Number.isInteger(pid) && pid > 0 ? pid : 0;
-  } catch {
-    return 0;
-  }
-}
-
-function processAlive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    // EPERM: the process exists but belongs to someone else (same rule as lib/archive.js).
-    return error?.code === "EPERM";
-  }
 }
 
 export function shadowFileBody(sessionKey, body) {
@@ -122,7 +103,7 @@ function byAge(left, right) {
   return left.mtimeMs - right.mtimeMs || left.name.localeCompare(right.name);
 }
 
-export function listShadowEntries(dir, alive = processAlive) {
+export function listShadowEntries(dir, alive = pidAlive, now = Date.now()) {
   const entries = [];
   let names = [];
   try {
@@ -150,7 +131,7 @@ export function listShadowEntries(dir, alive = processAlive) {
       continue;
     }
     if (!entry.isDirectory()) continue;
-    const live = ownerPid(path) ? alive(ownerPid(path)) : false;
+    const live = ownerState(path, { alive, now }) !== "free";
     for (const file of listPluginShadows(path)) {
       // The folder decides whose file it is; a text's first line never overrides it.
       entries.push({ ...file, legacy: false, live, sessionKey: entry.name });
@@ -163,7 +144,7 @@ export function listShadowEntries(dir, alive = processAlive) {
  * Keep all archives under `cap` by deleting the oldest full-text files of
  * sessions that are not running: legacy flat files first, then ended
  * sessions. Never deleted: the current session's files, files of sessions
- * another live process owns, `protectPath(s)`, and any session's fold
+ * another process uses (lib/owner.js), `protectPath(s)`, and any session's fold
  * records and card list. When only those are left the write goes ahead over
  * the cap (`overCap`), because refusing it would drop the span's only copy.
  * `keepSession(key)` true also keeps a session's files (sessions archived in
@@ -174,7 +155,7 @@ export function listShadowEntries(dir, alive = processAlive) {
  * an over-cap write is only flagged. A cap of 0 (no cap) returns at once
  * without scanning. `ok` is false only when a delete failed.
  */
-export function rotateShadow({ dir, incomingBytes, protectPath, protectPaths = [], sessionKey, cap, unlink = unlinkSync, alive = processAlive, keepSession = () => false, keepEnded = false, keepUnowned = false }) {
+export function rotateShadow({ dir, incomingBytes, protectPath, protectPaths = [], sessionKey, cap, unlink = unlinkSync, alive = pidAlive, keepSession = () => false, keepEnded = false, keepUnowned = false }) {
   if (!(cap > 0)) return { ok: true, deleted: 0, freed: 0, used: 0, cap: 0, oversize: false, overCap: false, failed: false };
   const files = listShadowEntries(dir, alive);
   const protect = new Set([protectPath, ...protectPaths].filter(Boolean).map((path) => resolve(path)));
