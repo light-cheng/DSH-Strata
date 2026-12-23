@@ -398,7 +398,7 @@ test("owner: written once, left alone while it is right, taken over and repaired
     engine.ensureArchiveDir("sess-write");
     assert.equal(readFileSync(file, "utf8"), `${process.pid}\n`);
   }
-  assert.deepEqual(fs.readdirSync(dir).sort(), ["owner"], "no temp files");
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["owner", `owner.${process.pid}`], "no temp files");
 });
 
 test("owner: a rename that keeps failing falls back to writing in place", () => {
@@ -420,5 +420,5 @@ test("owner: a rename that keeps failing falls back to writing in place", () => 
   }
   assert.ok(tries > 1, "the rename was retried");
   assert.equal(readFileSync(file, "utf8"), `${process.pid}\n`);
-  assert.deepEqual(fs.readdirSync(join(file, "..")).sort(), ["owner"], "no temp files");
+  assert.deepEqual(fs.readdirSync(join(file, "..")).sort(), ["owner", `owner.${process.pid}`], "no temp files");
 });

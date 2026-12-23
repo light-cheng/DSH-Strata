@@ -75,6 +75,7 @@ for (const how of ["exit", "kill"]) {
     await last.tell("save");
     assert.equal(readFileSync(join(dir, "owner"), "utf8"), `${last.pid}\n`, "0.5.5 still reads the last one");
     await last[how]();
+    assert.equal(existsSync(join(dir, `owner.${last.pid}`)), how === "kill", "a process that exits takes its mark along");
     for (const [name, clean] of Object.entries(cleanups)) {
       clean(root);
       assert.equal(raws(dir), 2, name);
