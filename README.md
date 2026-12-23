@@ -149,6 +149,16 @@ DSH's plugin page for Strata Context has a **Strata settings** section (Web / De
 
 Read-only figures live in `/strata detail`: mode and where it came from, window and its source (provider or the 1M fallback), this session's and all sessions' archive size, archive folder, and the official-summary line. `/strata purge ended` deletes the archives of ended sessions (not this one, not sessions open in this process or written by another running DSH, and not sessions archived in DSH) after a confirm step: `/strata purge ended confirm`. To include archived sessions, send `/strata purge ended archived`, then `/strata purge ended archived confirm`. Where DSH's archive state cannot be read (profiles without session archiving, such as the TUI), plain `purge ended` keeps every archive. Purge commands accept only these exact forms; anything else, extra words included, only shows usage and deletes nothing. Keep-days cleanup, once you set it, removes expired archives whether or not the session is archived.
 
+**Archives follow sessions you delete.** DSH has no delete button: you delete a session's folder yourself or have a model do it. Strata notices and removes that session's archive, carefully:
+
+- Where a session lives comes from DSH (its configured session root and the session's own log file), never a guessed path. Each archive records it in `source.json` once DSH has located the file. Archives without that record (from before this version, until the session is opened again) are never removed this way.
+- Only the JSONL session backend (DSH's default) is supported. With the SQLite backend, or when the root cannot be read, this is off.
+- Strata only removes an archive whose recorded session root is the current one, so switching `DSH_HOME`, a profile with its own root, or an archive folder shared by several DSH homes never makes sessions look deleted. If the root is missing, unreadable or empty, or anything fails to read, every archive is kept and that check does not count.
+- The first time a session is found missing, Strata only notes the time. The archive is removed on a check at least 24 hours later if the session is still gone. If it comes back in between, the note is withdrawn.
+- Sessions open in this process, or written by another running DSH, are never removed.
+- If many sessions vanish at once (more than 3, or 2–3 that are over 20% of the followed archives), nothing is removed. A log warning lists them and tells you how to clean up by hand: `/strata purge ended`, or deleting the folders in the archive folder. A single missing session is never blocked. These thresholds are a first suggestion and may change.
+- Only Strata's own archive folder is touched; nothing under DSH's session folder is ever written. The check runs with the other archive upkeep: 30 s after start, then every 6 hours.
+
 ## Configuration
 
 Nothing needs to be configured; the defaults are tuned for a 1M-token window. Besides the settings page, every knob is an environment variable read when DSH starts; a variable wins over the page. A `…_PCT` variable takes a share or a percentage, like the page: `0.5` and `50` both mean half.
