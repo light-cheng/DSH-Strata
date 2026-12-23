@@ -1,5 +1,6 @@
 // Processes for archive-delete-race.test.mjs.
 //   purge <root> <key> <gate> [stops]  one purgeSessions of that session; waits at each named stop
+//   rotate <root> <key> <gate> [stops] one size-cap rotation that would delete that session's originals
 //   write <root> <key> <count>         a DSH engine that has the session open and writes to it
 //   open-many <root> <key> <count>     opens session `<key>-<i>` as soon as `.go-<i>` is there
 //   recover <root>                     puts back what a killed cleanup left
@@ -15,7 +16,7 @@ setTimeout(() => process.exit(3), 60_000).unref();
 process.on("disconnect", () => process.exit(0));
 const say = (message) => new Promise((resolve) => process.send(message, resolve));
 
-if (role === "purge") {
+if (role === "purge" || role === "rotate") {
   const [gate, stops = ""] = rest;
   const wanted = new Set(stops.split(",").filter(Boolean));
   const stop = (name) => {
@@ -35,12 +36,18 @@ if (role === "purge") {
     real.renameSync(from, to);
     if (basename(String(from)) === key && aside(to)) stop("renamed");
   };
+  const ours = (path) => aside(dirname(String(path))) || basename(dirname(String(path))) === key;
   fs.unlinkSync = (path) => {
-    if (aside(dirname(String(path)))) stop("deleting");
+    if (ours(path)) stop("deleting");
     real.unlinkSync(path);
-    if (aside(dirname(String(path)))) stop("deleted-one");
+    if (ours(path)) stop("deleted-one");
   };
   syncBuiltinESMExports();
+  if (role === "rotate") {
+    const { rotateShadow } = await import("../../../shadow.js");
+    await say({ result: rotateShadow({ dir: root, incomingBytes: 10, protectPath: "", sessionKey: "sess-mine", cap: 100 }) });
+    process.exit(0);
+  }
   const A = await import("../../../lib/archive.js");
   const rows = A.endedArchives(root).filter((row) => row.key === key);
   await say({ result: rows.length ? A.purgeSessions(rows) : null });

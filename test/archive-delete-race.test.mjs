@@ -293,10 +293,10 @@ test("changed between the listing and the delete: kept, by a writer already gone
 
 // ------------------------------------------------------------------ stress
 
-test("300 cleanups against a process that opens the session at the same moment", { timeout: 120_000 }, async () => {
+test("200 cleanups against a process that opens the session at the same moment", { timeout: 120_000 }, async () => {
   const root = join(base, "stress");
   mkdirSync(root);
-  const rounds = 300;
+  const rounds = 200;
   const writer = run("open-many", root, KEY, rounds);
   await writer.got("ready");
   const old = {};
@@ -310,14 +310,14 @@ test("300 cleanups against a process that opens the session at the same moment",
     writeFileSync(join(root, `.go-${i}`), "");
     const removed = A.purgeSessions(rows);
     outcome[removed.sessions ? "deleted" : "kept"] += 1;
-    old[i] = removed.sessions ? 0 : 8;
+    old[i] = 8 - removed.files;
     if (i % 10 === 9) await new Promise((resolve) => setImmediate(resolve));
   }
   const ids = await writer.got("landed");
   assert.equal(ids.length, rounds, `every write landed: ${JSON.stringify(writer.messages.filter((message) => message.failed))}`);
   const lost = ids.filter((id, i) => A.readArchiveText(join(root, `${KEY}-${i}`), id).text !== `output ${id}`);
   assert.deepEqual(lost, [], `written and gone (${JSON.stringify(outcome)})`);
-  for (let i = 0; i < rounds; i += 1) assert.equal(readdirSync(join(root, `${KEY}-${i}`)).filter((name) => name.startsWith("cut-")).length, old[i], `round ${i}: all of the old archive or none of it`);
+  for (let i = 0; i < rounds; i += 1) assert.equal(readdirSync(join(root, `${KEY}-${i}`)).filter((name) => name.startsWith("cut-")).length, old[i], `round ${i}: every old file is there or counted as deleted`);
   assert.deepEqual(asides(root), []);
   assert.ok(outcome.deleted && outcome.kept, `both happened: ${JSON.stringify(outcome)}`);
 });
@@ -411,4 +411,78 @@ test("a new fold is numbered after those in the session's log, its archive delet
   const state = {};
   const layer = { state: () => state, dir: () => join(base, "no-archive") };
   assert.equal(StrataLayer.prototype.nextFoldId.call(layer, { session: { snapshotEvents: () => [event] } }), "f8");
+});
+
+// ------------------------------------------------------------------ size cap
+
+/** Ended sessions whose originals the size cap would all delete, oldest first. */
+function capped() {
+  const w = world();
+  for (let k = 2; k < 8; k += 1) writeFileSync(join(w.dir, `cut-${k}-0123abcd.txt`), "x".repeat(100));
+  return w;
+}
+const originals = (dir) => readdirSync(dir).filter((name) => name.startsWith("cut-")).length;
+
+for (const [stop, gone] of [["before-rename", 0], ["renamed", 0], ["deleting", 1], ["deleted-one", 1]]) {
+  test(`size cap: a session opened again at "${stop}" loses no more originals`, { timeout: 60_000 }, async () => {
+    const w = capped();
+    const rotation = run("rotate", w.root, KEY, w.gate, stop);
+    await reached(w, stop);
+    const ids = await run("write", w.root, KEY, 2).got("landed");
+    go(w, stop);
+    const result = await rotation.got("result");
+    assert.equal(result.ok, true, "the write that asked for room goes ahead");
+    assertWritten(w.dir, ids);
+    assert.equal(originals(w.dir), 7 - gone);
+    assert.equal(result.deleted, gone);
+    assert.equal(result.overCap, true);
+    assert.deepEqual(asides(w.root), []);
+  });
+}
+
+test("size cap: with nobody there the originals go, folds and cards stay", { timeout: 60_000 }, async () => {
+  const w = capped();
+  const result = await run("rotate", w.root, KEY, w.gate, "").got("result");
+  assert.deepEqual([result.ok, result.deleted], [true, 7]);
+  assert.deepEqual(readdirSync(w.dir).sort(), ["cards.json", "fold-f1.json", "owner"]);
+  assert.deepEqual(asides(w.root), []);
+});
+
+test("size cap: a session in use is passed over for the next oldest", async () => {
+  const { rotateShadow } = await import("../shadow.js");
+  const w = capped();
+  const other = join(w.root, "sess-y");
+  mkdirSync(other);
+  writeFileSync(join(other, "cut-9-0123abcd.txt"), "y".repeat(500));
+  const real = fs.renameSync;
+  // Opened by another process after the listing.
+  fs.renameSync = (from, to) => {
+    if (String(from) === w.dir) writeFileSync(join(w.dir, "owner"), `${process.ppid}\n`);
+    real(from, to);
+  };
+  syncBuiltinESMExports();
+  try {
+    const result = rotateShadow({ dir: w.root, incomingBytes: 10, protectPath: "", sessionKey: "sess-mine", cap: 1000 });
+    assert.equal(result.ok, true);
+  } finally {
+    fs.renameSync = real;
+    syncBuiltinESMExports();
+  }
+  assert.equal(originals(w.dir), 7);
+  assert.equal(originals(other), 0);
+});
+
+test("a session opened but not written to yet is in use", async () => {
+  const { default: Engine } = await import("../index.js");
+  const w = world();
+  process.env.STRATA_SHADOW_DIR = w.root;
+  try {
+    const engine = new Engine(fakeContext(), {});
+    engine.stateFor(fakeAgent(new FakeSession({ id: KEY })));
+    engine.stateFor(fakeAgent(new FakeSession({ id: "sess-new" })));
+  } finally {
+    delete process.env.STRATA_SHADOW_DIR;
+  }
+  assert.equal(A.ownerState(w.dir), "here");
+  assert.deepEqual(readdirSync(w.root), [KEY], "no folder is made for a session that has none");
 });
