@@ -46,6 +46,12 @@ if (role === "owner-engine") {
   await new Promise((resolve) => process.once("message", resolve));
   for (let i = 0; i < count; i += 1) recordCard(dir, `cut-${key}-${i}`, { seqs: [i], toolCallIds: [`call-${key}-${i}`] });
   process.send("done", () => process.exit(0));
+} else if (role === "cards-last") {
+  // One card while another process holds the lock, then exit normally when told (card-index-concurrent.test.mjs).
+  const { recordCard } = await import("../../../lib/archive.js");
+  recordCard(dir, `cut-${key}-last`, { seqs: [1], toolCallIds: [] });
+  process.send("go");
+  process.once("message", () => process.exit(0));
 } else if (role === "cards-lock-hold") {
   // Holds the card index lock as a live process would, until killed.
   writeFileSync(join(dir, "cards.json.lock"), `${process.pid} held-by-test\n`, { flag: "wx", mode: 0o600 });

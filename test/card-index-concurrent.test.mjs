@@ -52,10 +52,11 @@ function start(role, dir, key, ...rest) {
 }
 const exited = (proc) => (proc.exitCode !== null || proc.signalCode !== null ? Promise.resolve() : new Promise((resolve) => proc.once("exit", resolve)));
 
-test("four processes writing 250 cards each into one index at once: none is lost", { timeout: 120_000 }, async () => {
-  for (let round = 0; round < 3; round += 1) {
+// The long version (more writers, more rounds): scripts/stress-card-index.mjs.
+test("four processes writing 100 cards each into one index at once: none is lost", { timeout: 120_000 }, async () => {
+  for (let round = 0; round < 2; round += 1) {
     const dir = folder();
-    const writers = [0, 1, 2, 3].map((k) => start("cards-many", dir, `p${k}`, "250"));
+    const writers = [0, 1, 2, 3].map((k) => start("cards-many", dir, `p${k}`, "100"));
     await Promise.all(writers.map((w) => w.ready));
     const done = writers.map((w) => new Promise((resolve) => w.proc.on("message", (m) => m === "done" && resolve())));
     for (const w of writers) w.proc.send("start");
@@ -63,7 +64,7 @@ test("four processes writing 250 cards each into one index at once: none is lost
     await Promise.all(writers.map((w) => exited(w.proc)));
     const index = cards(dir);
     const lost = [];
-    for (let k = 0; k < 4; k += 1) for (let i = 0; i < 250; i += 1) if (!index[`cut-p${k}-${i}`]) lost.push(`p${k}-${i}`);
+    for (let k = 0; k < 4; k += 1) for (let i = 0; i < 100; i += 1) if (!index[`cut-p${k}-${i}`]) lost.push(`p${k}-${i}`);
     assert.deepEqual(lost, [], `round ${round}: ${lost.length} entries lost`);
     assert.deepEqual(locks(dir), [], "no lock left behind");
   }
@@ -201,4 +202,65 @@ test("the folder moved away mid-write (a purge): made again and written once mor
   assert.ok(cards(dir)["cut-1-aaaaaaaa"], "written into the folder made again");
   assert.deepEqual(locks(dir), []);
   assert.ok(cards(moved)["cut-0-00000000"], "the moved folder keeps what it had");
+});
+
+// ------------------------------------------------------------------ the last card meets a busy lock
+
+test("the last card meets a busy lock: written by a retry soon after the lock is free, no new card needed", { timeout: 30_000 }, async () => {
+  const dir = folder();
+  const holder = start("cards-lock-hold", dir, "s");
+  await holder.ready;
+  A.recordCard(dir, "cut-1-aaaaaaaa", { seqs: [1], toolCallIds: [] });
+  assert.ok(!existsSync(join(dir, "cards.json")));
+  holder.proc.kill("SIGKILL");
+  await exited(holder.proc);
+  const until = Date.now() + 5_000;
+  while (!existsSync(join(dir, "cards.json")) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.ok(cards(dir)["cut-1-aaaaaaaa"], "the retry wrote it");
+  assert.deepEqual(locks(dir), []);
+});
+
+test("the last card meets a busy lock and DSH exits: written on exit", { timeout: 30_000 }, async () => {
+  const dir = folder();
+  const holder = start("cards-lock-hold", dir, "s");
+  await holder.ready;
+  const writer = start("cards-last", dir, "w");
+  await writer.ready;
+  assert.ok(!existsSync(join(dir, "cards.json")), "held, not written");
+  holder.proc.kill("SIGKILL");
+  await exited(holder.proc);
+  writer.proc.send("exit");
+  await exited(writer.proc);
+  assert.ok(cards(dir)["cut-w-last"], "flushed on exit");
+  assert.deepEqual(locks(dir), []);
+});
+
+test("a held card whose folder was purged is not written into a folder made again", { timeout: 30_000 }, async () => {
+  const dir = folder();
+  const holder = start("cards-lock-hold", dir, "s");
+  await holder.ready;
+  A.recordCard(dir, "cut-1-aaaaaaaa", { seqs: [1], toolCallIds: [] });
+  holder.proc.kill("SIGKILL");
+  await exited(holder.proc);
+  rmSync(dir, { recursive: true, force: true });
+  await new Promise((resolve) => setTimeout(resolve, 2_800));
+  assert.ok(!existsSync(dir), "not made again");
+});
+
+test("entries a killed process never wrote come back from the session log with the session's next card", () => {
+  const dir = folder();
+  writeFileSync(join(dir, "cards.json"), JSON.stringify({ "cut-1-aaaaaaaa": { seqs: [1], toolCallIds: ["kept"] } }));
+  const log = { "cut-1-aaaaaaaa": { seqs: [1], toolCallIds: ["from-log"] }, "cut-2-bbbbbbbb": { seqs: [2], toolCallIds: ["lost"] } };
+  let calls = 0;
+  const rebuild = () => {
+    calls += 1;
+    return log;
+  };
+  A.recordCard(dir, "cut-3-cccccccc", { seqs: [3], toolCallIds: [] }, { rebuild });
+  const index = cards(dir);
+  assert.deepEqual(index["cut-1-aaaaaaaa"].toolCallIds, ["kept"], "an entry already there wins");
+  assert.ok(index["cut-2-bbbbbbbb"], "the lost one is back");
+  assert.ok(index["cut-3-cccccccc"]);
+  A.recordCard(dir, "cut-4-dddddddd", { seqs: [4], toolCallIds: [] }, { rebuild });
+  assert.equal(calls, 1, "the log is read once per session and process");
 });
