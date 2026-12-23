@@ -261,10 +261,9 @@ for (const [name, change] of Object.entries({
     assert.ok(done, "the delete had begun");
     assert.equal(report.deleted, 0);
     assert.equal(readFileSync(w.text("gone"), "utf8"), "original");
-    assert.equal(existsSync(join(w.dir("gone"), "missing.json")), false, "timer cancelled");
     w.down("gone");
     await w.look(T0 + 26 * HOUR);
-    assert.equal((await w.look(T0 + 49 * HOUR)).deleted, 0);
+    assert.equal((await w.look(T0 + 48 * HOUR)).deleted, 0, "nothing counted before the delete that was called off");
     assert.equal((await w.look(T0 + 51 * HOUR)).deleted, 1);
   });
 }
@@ -421,7 +420,7 @@ test("a look that was cut off: old timers start over on 7 days", async () => {
   const w = await almostDue();
   const state = w.json(".follow-state.json");
   assert.deepEqual(state.open, {}, "a finished look leaves nothing open");
-  writeFileSync(join(w.archiveRoot, ".follow-state.json"), JSON.stringify({ ...state, seq: state.seq + 1, open: { abc: 999_999_999 } }));
+  writeFileSync(join(w.archiveRoot, ".follow-state.json"), JSON.stringify({ ...state, seq: state.seq + 1, open: { abc: { pid: 999_999_999, at: Date.now() - 60_000 } } }));
   await restart(w);
   await wholeNewWait(w);
 });
@@ -429,10 +428,11 @@ test("a look that was cut off: old timers start over on 7 days", async () => {
 test("a look another running process is in the middle of changes nothing", async () => {
   const w = await almostDue();
   const state = w.json(".follow-state.json");
-  writeFileSync(join(w.archiveRoot, ".follow-state.json"), JSON.stringify({ ...state, open: { abc: process.ppid } }));
+  const entry = { pid: process.ppid, at: Date.now() - 60_000 };
+  writeFileSync(join(w.archiveRoot, ".follow-state.json"), JSON.stringify({ ...state, open: { abc: entry } }));
   await w.look(T0 + 25 * HOUR);
   assert.equal(existsSync(w.text("gone")), false);
-  assert.deepEqual(w.json(".follow-state.json").open, { abc: process.ppid }, "its entry is its own to close");
+  assert.deepEqual(w.json(".follow-state.json").open, { abc: entry }, "its entry is its own to close");
 });
 
 test("a failed look that could not be recorded: the time across it does not count after a restart", async () => {
@@ -446,6 +446,142 @@ test("a failed look that could not be recorded: the time across it does not coun
   await w.look(T0 + 25 * HOUR);
   assert.equal(w.json("gone", "missing.json").accrued, 0);
   assert.ok(existsSync(w.text("gone")));
+});
+
+/** The state file of `almostDue`, with a look by `entry` left open. */
+function leaveOpen(w, entry) {
+  const state = w.json(".follow-state.json");
+  writeFileSync(join(w.archiveRoot, ".follow-state.json"), JSON.stringify({ ...state, seq: state.seq + 1, open: { abc: entry } }));
+  return state;
+}
+
+test("a cut-off look is still known after a save that is no look", async (t) => {
+  const crashed = () => ({ pid: 999_999_999, at: Date.now() - 60_000 });
+  await t.test("no session service", async () => {
+    const w = await almostDue();
+    const state = leaveOpen(w, crashed());
+    const [home, profile] = Object.keys(state.profiles)[0].split("\0");
+    resetFollowState();
+    const report = await followDeletedSessions({ get: () => undefined }, w.archiveRoot, { now: T0 + 24 * HOUR, env: { DSH_HOME: home }, profile, serviceRetries: 0 });
+    assert.equal(report.reason, "service-unavailable");
+    await restart(w);
+    await wholeNewWait(w);
+  });
+  await t.test("a cancellation of another session that had to go into the state file", async () => {
+    const w = await almostDue();
+    writeFileSync(join(w.dir("stay"), "missing.json"), "{}");
+    leaveOpen(w, crashed());
+    resetFollowState();
+    await withFs(heldTimer, () => recordSessionSource(w.ctx, "stay", w.dir("stay")));
+    assert.ok(w.json(".follow-state.json").folders.stay.cancel, "it was saved");
+    await wholeNewWait(w);
+  });
+});
+
+test("a look left open by a pid that runs, but not since a time that can be: cut off", async (t) => {
+  for (const [name, entry] of [
+    ["two hours ago", () => ({ pid: process.ppid, at: Date.now() - 2 * HOUR })],
+    ["in the future", () => ({ pid: process.ppid, at: Date.now() + HOUR })],
+    ["no time", () => ({ pid: process.ppid })],
+    ["only a pid", () => process.ppid],
+  ]) {
+    await t.test(name, async () => {
+      const w = await almostDue();
+      leaveOpen(w, entry());
+      await restart(w);
+      await wholeNewWait(w);
+    });
+  }
+});
+
+test("another process's look is cut off between this look's start and its delete: kept", async () => {
+  const w = await almostDue();
+  const stat = w.ctx.sessionPersistence.stat;
+  let calls = 0;
+  w.ctx.sessionPersistence.stat = async (id) => {
+    if (id === "gone" && ++calls === 2) leaveOpen(w, { pid: 999_999_999, at: Date.now() - 1000 });
+    return stat(id);
+  };
+  assert.equal((await w.look(T0 + 24 * HOUR)).deleted, 0);
+  assert.equal(calls, 2);
+  w.ctx.sessionPersistence.stat = stat;
+  await wholeNewWait(w);
+});
+
+/** Four sessions gone at once at T0; three are back at hour 12. g1 waits on 7 days. */
+async function massOfOne() {
+  const w = world();
+  const all = ["g1", "g2", "g3", "g4"];
+  for (const id of ["stay", ...all]) await w.add(id);
+  for (const id of all) w.down(id);
+  await w.look(T0);
+  await w.look(T0 + 6 * HOUR);
+  for (const id of all.slice(1)) w.up(id);
+  await w.look(T0 + 12 * HOUR);
+  assert.equal(w.json("g1", "missing.json").mass, true);
+  return w;
+}
+async function goneAfter(w, from) {
+  let at = from;
+  for (; at < from + 400 && existsSync(w.text("g1")); at += 6) await w.look(T0 + at * HOUR);
+  return at - 6;
+}
+
+test("a mass disappearance stays on 7 days until the session is back", async (t) => {
+  await t.test("a file in the archive is touched", async () => {
+    const w = await massOfOne();
+    const later = Date.now() / 1000 + 5;
+    fs.utimesSync(w.text("g1"), later, later);
+    assert.equal(await goneAfter(w, 18), 18 + 7 * 24);
+  });
+  await t.test("owner cannot be read for one look", async () => {
+    const w = await massOfOne();
+    const owner = join(w.dir("g1"), "owner");
+    await withFs({ readFileSync: (real) => (path, ...rest) => {
+      if (String(path) === owner) throw failure("EACCES");
+      return real(path, ...rest);
+    } }, () => w.look(T0 + 18 * HOUR));
+    assert.equal(await goneAfter(w, 24), 18 + 7 * 24);
+  });
+  await t.test("the state file changes during the delete", async () => {
+    const w = await massOfOne();
+    for (let at = 18; at < 168; at += 6) await w.look(T0 + at * HOUR);
+    let hit = false;
+    await withFs({ renameSync: (real) => (from, to) => {
+      if (!hit && String(from) === w.dir("g1")) {
+        hit = true;
+        const state = w.json(".follow-state.json");
+        fs.writeFileSync(join(w.archiveRoot, ".follow-state.json"), JSON.stringify({ ...state, profiles: { ...state.profiles, other: "/elsewhere" } }));
+      }
+      return real(from, to);
+    } }, () => w.look(T0 + 168 * HOUR));
+    assert.ok(hit && existsSync(w.text("g1")));
+    assert.equal(await goneAfter(w, 174), 168 + 7 * 24);
+  });
+  await t.test("another process sees it back during the delete: its cancellation stands", async () => {
+    const w = await massOfOne();
+    for (let at = 18; at < 168; at += 6) await w.look(T0 + at * HOUR);
+    let hit = false;
+    await withFs({ renameSync: (real) => (from, to) => {
+      if (!hit && String(from) === w.dir("g1")) {
+        hit = true;
+        const state = w.json(".follow-state.json");
+        fs.writeFileSync(join(w.archiveRoot, ".follow-state.json"), JSON.stringify({ ...state, profiles: { ...state.profiles, other: "/elsewhere" } }));
+        real(from, to);
+        return rmSync(join(String(to), "missing.json"));
+      }
+      return real(from, to);
+    } }, () => w.look(T0 + 168 * HOUR));
+    assert.ok(hit && existsSync(w.text("g1")));
+    assert.equal(await goneAfter(w, 174), 174 + 24);
+  });
+  await t.test("back once: the next absence is a new one, on 24 hours", async () => {
+    const w = await massOfOne();
+    w.up("g1");
+    await w.look(T0 + 18 * HOUR);
+    w.down("g1");
+    assert.equal(await goneAfter(w, 24), 48);
+  });
 });
 
 test("written to since the timer started, by a process that cancels nothing (0.5.5): the wait starts over", async () => {
