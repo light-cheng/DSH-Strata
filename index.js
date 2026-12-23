@@ -1,11 +1,11 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { BasicCompactionEngine } from "@deepseek-ai/dsh-compaction-basic";
 import { CompactionId, compactCheckpointSource, toolPairingBalancedAfter, toolPairingBalancedBefore } from "@deepseek-ai/dsh-compaction";
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import { archiveId, attachBackupHint, backgroundJobId, backupClaimOk, buildCard, chooseKeptSpan, collectJobs, indexToolCalls, jobCutDecision, keptToolRounds, messageText, planMessages, RAIL_TOKENS, readResultLabel, reservedCutEnd, shadowSections, takeLocalCut, withoutFullBackupClaim } from "./plan.js";
-import { captureToolResult, rawExcerptText, repairToolResult, restoreToolText, runPruneAfterCapture, verifiedRaw } from "./raw.js";
+import { captureToolResult, PRUNE_MARKER, rawExcerptText, repairToolResult, restoreToolText, runPruneAfterCapture, verifiedRaw } from "./raw.js";
 import { envCapSet, rotateShadow, sessionDir, shadowFileBody, shadowMaxBytes } from "./shadow.js";
 import { buildSendLess, decideThunder } from "./thunder.js";
 import { indexToolCallsFrom } from "./plan.js";
@@ -19,12 +19,14 @@ import { archiveRootFor, cardIndexFromLog, recordCard, recoverAside, slashPath }
 import { claimOwner, intoFolder } from "./lib/owner.js";
 import { readSettings } from "./lib/settings.js";
 import { readArchiveState } from "./lib/retention.js";
-import { claimSourceFolder, currentSessionRoot, recordSessionSource } from "./lib/follow.js";
+import { callsOf, claimSourceFolder, currentSessionRoot, recordSessionSource } from "./lib/follow.js";
 import { scheduleScrub } from "./lib/scrub.js";
 import { foreignAgent } from "./lib/agent-scope.js";
 
 /** Raw capture retries a failed source lookup at most this often. */
 const SOURCE_RETRY_MS = 60_000;
+/** An archive with old files not shown to be its session's (lib/folder.js) is looked through again at most this often. */
+const UNPROVEN_RETRY_MS = 10 * 60_000;
 
 /** A cheap fingerprint of an archive folder and its source.json: changes when either is removed or replaced. */
 function folderPrint(dir) {
@@ -473,9 +475,22 @@ export default class StrataEngine extends BasicCompactionEngine {
     const root = shadowDirectory(key);
     mkdirSync(root, { recursive: true, mode: 0o700 });
     tightenShadow(root);
-    const dir = this.archiveDir(key);
+    return this.openFolder(key);
+  }
+
+  /**
+   * The session's folder, made, claimed (noteSessionSource) and in use. When
+   * another session with the same folder name claimed it first, this one's
+   * folder is looked for again (lib/folder.js).
+   */
+  openFolder(key, options) {
+    let dir = this.archiveDir(key);
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      intoFolder(dir, () => {}, () => {});
+      if (this.noteSessionSource(key, dir, options) !== "other") break;
+      dir = this.archiveDir(key);
+    }
     intoFolder(dir, () => {});
-    this.noteSessionSource(key, dir);
     return dir;
   }
 
@@ -990,18 +1005,21 @@ export default class StrataEngine extends BasicCompactionEngine {
       call = this.toolCallFor(session, id);
     } catch {}
     try {
-      const dir = sessionDir(shadowDirectory(key), key);
+      const text = messageText(event.data?.message);
+      const options = { throttle: true, session };
+      // A result pruned already has nothing to save.
+      const dir = text.includes(PRUNE_MARKER) ? this.archiveDir(key) : this.openFolder(key, options);
       const record = captureToolResult({
         dir,
         claim: () => claimOwner(dir),
         toolCallId: id,
-        text: messageText(event.data?.message),
+        text,
         turn: event.data?.turn,
         name: call?.name || "",
         pathLabel: readResultLabel(call?.name, call?.filePath, event.data?.turn),
       });
       this.rawSeen.set(mapKey, record);
-      this.noteSessionSource(key, dir, { throttle: true });
+      this.noteSessionSource(key, dir, options);
       return record;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -1061,7 +1079,7 @@ export default class StrataEngine extends BasicCompactionEngine {
     try {
       call = indexToolCalls(session.snapshotEvents?.() || []).get(toolCallId);
     } catch {}
-    const dir = sessionDir(shadowDirectory(key), key);
+    const dir = this.openFolder(key, { session });
     const record = repairToolResult({
       dir,
       claim: () => claimOwner(dir),
@@ -1147,9 +1165,12 @@ export default class StrataEngine extends BasicCompactionEngine {
     const shadow = shadowDirectory(warnKey);
     mkdirSync(shadow, { recursive: true, mode: 0o700 });
     tightenShadow(shadow);
+    const dir = this.openFolder(warnKey);
     const file = shadowFilePath(shadowFile, warnKey);
-    const dir = sessionDir(shadow, warnKey);
-    intoFolder(dir, () => {});
+    if (!shadowFile || dirname(file) === dir || dirname(dirname(file)) !== shadow) {
+      // As planned.
+    } else if (required) throw new Error("strata: another session took the archive folder; the span is cut on the next try");
+    else return;
     const body = shadowFileBody(warnKey, shadowBody(messages));
     const incoming = Buffer.byteLength(body);
     // No cap unless STRATA_SHADOW_MAX_BYTES / _MB or the settings page sets one.
@@ -1206,34 +1227,46 @@ export default class StrataEngine extends BasicCompactionEngine {
    * `throttle` (raw capture, once per tool result) a failed lookup is retried
    * at most once a minute. Never throws.
    */
-  noteSessionSource(key, dir, { throttle = false } = {}) {
+  noteSessionSource(key, dir, { throttle = false, session = this.sessionState.get(key)?.liveAgent?.session } = {}) {
     try {
-      if (!key || key === DEFAULT_KEY || !dir) return;
+      if (!key || key === DEFAULT_KEY || !dir) return "ok";
       const slot = `${key}\0${dir}`;
+      const calls = () => (session?.snapshotEvents ? indexToolCalls(session.snapshotEvents()) : callsOf(this.ctx, key));
       this.sourceSlots ??= new Map();
       let entry = this.sourceSlots.get(slot);
       const print = folderPrint(dir);
       if (!entry || entry.print !== print) {
-        const claim = claimSourceFolder(key, dir, currentSessionRoot(this.ctx));
-        entry = { print: folderPrint(dir), claim, busy: false, done: false, retryAt: 0 };
+        const claim = claimSourceFolder(key, dir, currentSessionRoot(this.ctx), { calls });
+        // Another session's: nothing to remember, the caller looks for its own.
+        if (claim === "other") {
+          this.sourceSlots.delete(slot);
+          return claim;
+        }
+        entry = { print: folderPrint(dir), claim, busy: false, done: false, unproven: false, retryAt: 0 };
         this.sourceSlots.set(slot, entry);
       }
-      if (entry.claim === "conflict" || entry.busy || entry.done) return;
-      if (throttle && Date.now() < entry.retryAt) return;
+      if (entry.claim === "conflict" || entry.busy || entry.done) return entry.claim;
+      if ((throttle || entry.unproven) && Date.now() < entry.retryAt) return entry.claim;
       entry.busy = true;
-      const finish = (done) => {
+      const finish = (done, wait = SOURCE_RETRY_MS) => {
         entry.busy = false;
         if (done) entry.done = true;
-        else entry.retryAt = Date.now() + SOURCE_RETRY_MS;
+        else entry.retryAt = Date.now() + wait;
         // Our own writes are not a replacement.
         if (this.sourceSlots.get(slot) === entry) entry.print = folderPrint(dir);
       };
-      recordSessionSource(this.ctx, key, dir).then((out) => {
+      recordSessionSource(this.ctx, key, dir, { calls }).then((out) => {
         if (out.reason === "conflict") entry.claim = "conflict";
+        // Old files that cannot be told to be this session's: asked again now and then.
+        entry.unproven = out.reason === "unproven";
         // Not on disk yet (first turn): a later save, or raw capture after a minute, tries again.
-        finish(out.written || out.reason === "conflict");
+        if (entry.unproven) finish(false, UNPROVEN_RETRY_MS);
+        else finish(out.written || out.reason === "conflict");
       }, () => finish(false));
-    } catch {}
+      return entry.claim;
+    } catch {
+      return "ok";
+    }
   }
 
   async summarize(input, agent, signal) {

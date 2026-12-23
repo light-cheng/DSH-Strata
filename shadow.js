@@ -1,11 +1,11 @@
-import { closeSync, openSync, readSync, readdirSync, statSync, unlinkSync } from "node:fs";
+import { readdirSync, statSync, unlinkSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { deleteFiles } from "./lib/aside.js";
+import { isFolderOf, readSessionMark, sanitizeSessionKey, sessionDir } from "./lib/folder.js";
 import { ROTATION_FILE } from "./lib/names.js";
 import { ownerState, pidAlive } from "./lib/owner.js";
 
 const PLUGIN_NAME = ROTATION_FILE;
-const SESSION_MARK = /^# strata-session (\S+)/;
 // Fold records and the card list are small and are what search_context,
 // decompress and the fold tree read; rotation never deletes them.
 const INDEX_NAME = /^(?:fold-f\d+\.json|cards\.json)$/;
@@ -14,14 +14,7 @@ export function isPluginShadowName(name) {
   return PLUGIN_NAME.test(name);
 }
 
-export function sanitizeSessionKey(key) {
-  const safe = String(key || "default").replace(/[^A-Za-z0-9_-]/g, "");
-  return safe || "default";
-}
-
-export function sessionDir(root, key) {
-  return join(root, sanitizeSessionKey(key));
-}
+export { sanitizeSessionKey, sessionDir };
 
 export function shadowFileBody(sessionKey, body) {
   const key = String(sessionKey || "default").replace(/\s+/g, "");
@@ -60,20 +53,6 @@ function envNumber(value) {
   return Number.isFinite(number) && number >= 0 ? number : undefined;
 }
 
-function readSessionKey(file) {
-  const fd = openSync(file, "r");
-  try {
-    const buf = Buffer.alloc(240);
-    const count = readSync(fd, buf, 0, buf.length, 0);
-    const line = buf.subarray(0, count).toString("utf8").split("\n")[0] || "";
-    return SESSION_MARK.exec(line)?.[1] || "";
-  } catch {
-    return "";
-  } finally {
-    closeSync(fd);
-  }
-}
-
 export function listPluginShadows(dir) {
   let names = [];
   try {
@@ -93,7 +72,7 @@ export function listPluginShadows(dir) {
         path,
         size: info.size,
         mtimeMs: info.mtimeMs,
-        sessionKey: readSessionKey(path),
+        sessionKey: readSessionMark(path),
       });
     } catch {}
   }
@@ -124,7 +103,7 @@ export function listShadowEntries(dir, alive = pidAlive, now = Date.now()) {
           path,
           size: info.size,
           mtimeMs: info.mtimeMs,
-          sessionKey: readSessionKey(path),
+          sessionKey: readSessionMark(path),
           legacy: true,
           live: false,
         });
@@ -163,7 +142,6 @@ export function rotateShadow({ dir, incomingBytes, protectPath, protectPaths = [
   if (!(cap > 0)) return { ok: true, deleted: 0, freed: 0, used: 0, cap: 0, oversize: false, overCap: false, failed: false };
   const files = listShadowEntries(dir, alive);
   const protect = new Set([protectPath, ...protectPaths].filter(Boolean).map((path) => resolve(path)));
-  const current = sanitizeSessionKey(sessionKey);
   let used = files.reduce((sum, file) => sum + file.size, 0);
   const low = Math.floor(cap * 0.8);
   const oversize = incomingBytes > cap;
@@ -182,12 +160,11 @@ export function rotateShadow({ dir, incomingBytes, protectPath, protectPaths = [
         continue;
       }
       const owner = sanitizeSessionKey(file.sessionKey);
-      if (owner === current || keepSession(owner)) continue;
+      if (isFolderOf(owner, sessionKey) || keepSession(owner)) continue;
       legacy.push(file);
       continue;
     }
-    if (file.live || file.sessionKey === current || sanitizeSessionKey(file.sessionKey) === current) continue;
-    if (keepSession(sanitizeSessionKey(file.sessionKey))) continue;
+    if (file.live || isFolderOf(file.sessionKey, sessionKey) || keepSession(file.sessionKey)) continue;
     dead.push(file);
   }
   legacy.sort(byAge);
