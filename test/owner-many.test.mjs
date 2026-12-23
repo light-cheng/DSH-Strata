@@ -44,7 +44,7 @@ async function open(root) {
     async tell(message) {
       const done = reply();
       child.send(message);
-      await done;
+      return await done;
     },
     exit: () => (child.send("exit"), gone),
     kill: () => (child.kill("SIGKILL"), gone),
@@ -98,6 +98,61 @@ test("this process wrote last and has closed it: still open in the other one", a
   assert.equal(raws(dir), 1);
   await quiet.exit();
   assert.equal(ownerState(dir), "here");
+});
+
+test("the last to write is gone: the one still open keeps the archive in its own cleanups", async () => {
+  const { root, dir } = folder();
+  const sessions = join(root, "..", `sessions${n}`);
+  for (const id of ["sess", "stay"]) {
+    mkdirSync(join(sessions, "proj", id), { recursive: true });
+    writeFileSync(join(sessions, "proj", id, "session.v3.jsonl"), "{}\n");
+  }
+  const ctx = { sessionPersistence: { config: { root: sessions }, stat: async (id) => ({ location: { kind: "jsonl", path: join(sessions, "proj", id, "session.v3.jsonl") } }) } };
+  const [quiet, last] = await Promise.all([open(root), open(root)]);
+  await quiet.tell("save");
+  await last.tell("save");
+  assert.equal(await quiet.tell({ state: true }), "elsewhere");
+  await last.exit();
+  assert.equal(await quiet.tell({ state: true }), "here");
+  mkdirSync(join(root, "stay"));
+  const calls = () => new Set([`call-${quiet.pid}-1`, `call-${last.pid}-1`]);
+  for (const id of ["sess", "stay"]) assert.equal((await recordSessionSource(ctx, id, join(root, id), { calls })).reason, "recorded");
+  rmSync(join(sessions, "proj", "sess"), { recursive: true });
+  for (const clean of ["keep days", "size cap", "follow"]) {
+    await quiet.tell({ clean, root: sessions });
+    assert.equal(raws(dir), 2, clean);
+  }
+  await quiet.exit();
+});
+
+test("this process's mark: here, unless another runs or cannot be told", () => {
+  const { dir } = folder();
+  mkdirSync(dir);
+  mark(dir, process.pid);
+  assert.equal(ownerState(dir), "here");
+  writeFileSync(join(dir, "owner"), `${DEAD}\n`);
+  assert.equal(ownerState(dir), "here");
+  writeFileSync(join(dir, "owner"), "4242");
+  assert.equal(ownerState(dir, { alive: () => true }), "elsewhere", "0.5.5 leaves no mark");
+  assert.equal(ownerState(dir, { alive: () => undefined }), "uncertain");
+  writeFileSync(join(dir, "owner"), "");
+  assert.equal(ownerState(dir), "uncertain");
+  mark(dir, 4242);
+  assert.equal(ownerState(dir, { alive: () => undefined }), "uncertain");
+  sweepArchiveTemps(join(dir, ".."));
+  assert.ok(existsSync(join(dir, `owner.${process.pid}`)), "never swept by its own process");
+});
+
+test("put back: a running 0.5.5 process's owner is not lost to a mark in the new folder", () => {
+  const { root, dir } = folder();
+  mkdirSync(dir);
+  writeFileSync(join(dir, "owner"), String(process.ppid));
+  renameSync(dir, join(root, `.purge-${DEAD}-1-0123abcd.sess`));
+  mkdirSync(dir);
+  mark(dir, process.pid);
+  writeFileSync(join(dir, "owner"), `${process.pid}\n`);
+  recoverAside(root);
+  assert.equal(ownerState(dir), "elsewhere");
 });
 
 test("a deleted session's archive waits for both", async () => {
