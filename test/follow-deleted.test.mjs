@@ -1543,10 +1543,10 @@ test("r3 1: with no profile name, every root this DSH_HOME recorded gets the bre
 test("r3 2: service retries stop when asked and never keep the process alive", async () => {
   resetFollowState();
   const w = world();
-  const stop = { aborted: false };
+  const stop = new AbortController();
   const started = Date.now();
-  const pending = followDeletedSessions(w.noService, w.archiveRoot, { now: 1_000, serviceRetries: 3, serviceRetryMs: 5_000, signal: stop });
-  setTimeout(() => { stop.aborted = true; }, 10);
+  const pending = followDeletedSessions(w.noService, w.archiveRoot, { now: 1_000, serviceRetries: 3, serviceRetryMs: 5_000, signal: stop.signal });
+  setTimeout(() => stop.abort(), 10);
   const r = await pending;
   assert.equal(r.reason, "stopped");
   assert.ok(Date.now() - started < 2_000, "returns without waiting out the retries");
