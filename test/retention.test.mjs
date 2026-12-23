@@ -1,6 +1,7 @@
 // Archive retention: no size cap unless one is set (environment or settings
 // page); a plain `/strata purge ended` and cap rotation keep sessions archived
-// in DSH (purge also keeps all when the archive state cannot be read);
+// in DSH (purge and a settings-page cap also keep all when the archive state
+// cannot be read; an environment cap then rotates as before);
 // keep-days cleanup, once the user sets it, expires archived sessions too.
 import "./helpers/isolated-home.mjs";
 import assert from "node:assert/strict";
@@ -110,6 +111,27 @@ test("cap: a cap set on the settings page rotates", () => {
   save(engine, "writer-page");
   assert.ok(!existsSync(file), "page cap 2 MB removes the 3 MB file");
   rmSync(join(archive, "ended-page"), { recursive: true, force: true });
+});
+
+test("cap: a settings-page cap keeps every ended archive when the archive state is unknown", () => {
+  const file = plantEnded("ended-page-unknown", 3);
+  setPageConfig({ archiveCapMB: 2 });
+  const { ctx, engine } = engineWith();
+  save(engine, "writer-page-unknown");
+  assert.ok(existsSync(file), "an ended session might be archived in DSH: its full text stays");
+  assert.ok(existsSync(join(archive, "writer-page-unknown")), "the write still goes ahead");
+  assert.ok(ctx.logs.some((line) => line.startsWith("warn") && line.includes("2097152")), "over-cap warning names the cap");
+  rmSync(join(archive, "ended-page-unknown"), { recursive: true, force: true });
+});
+
+test("cap: an environment cap still rotates when the archive state is unknown (old rule)", () => {
+  const file = plantEnded("ended-envcap-unknown", 3);
+  process.env.STRATA_SHADOW_MAX_MB = "2";
+  setPageConfig({ archiveCapMB: 2 });
+  const { engine } = engineWith();
+  save(engine, "writer-envcap-unknown");
+  assert.ok(!existsSync(file), "env cap wins over the page and keeps the old rotation");
+  rmSync(join(archive, "ended-envcap-unknown"), { recursive: true, force: true });
 });
 
 test("cap: rotation under a cap skips sessions archived in DSH", () => {

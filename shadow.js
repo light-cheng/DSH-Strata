@@ -149,9 +149,12 @@ export function listShadowEntries(dir, alive = processAlive) {
  * records and card list. When only those are left the write goes ahead over
  * the cap (`overCap`), because refusing it would drop the span's only copy.
  * `keepSession(key)` true also keeps a session's files (sessions archived in
- * DSH). `ok` is false only when a delete failed.
+ * DSH). `keepEnded` keeps every ended session's and legacy file too (a cap
+ * from the settings page while the archive state is unknown), so nothing is
+ * deleted and an over-cap write is only flagged. `ok` is false only when a
+ * delete failed.
  */
-export function rotateShadow({ dir, incomingBytes, protectPath, protectPaths = [], sessionKey, cap, unlink = unlinkSync, alive = processAlive, keepSession = () => false }) {
+export function rotateShadow({ dir, incomingBytes, protectPath, protectPaths = [], sessionKey, cap, unlink = unlinkSync, alive = processAlive, keepSession = () => false, keepEnded = false }) {
   const files = listShadowEntries(dir, alive);
   const protect = new Set([protectPath, ...protectPaths].filter(Boolean).map((path) => resolve(path)));
   const current = sanitizeSessionKey(sessionKey);
@@ -164,6 +167,7 @@ export function rotateShadow({ dir, incomingBytes, protectPath, protectPaths = [
   const legacy = [];
   const dead = [];
   for (const file of files) {
+    if (keepEnded) break;
     if (protect.has(file.path)) continue;
     if (INDEX_NAME.test(file.name)) continue;
     if (file.legacy) {

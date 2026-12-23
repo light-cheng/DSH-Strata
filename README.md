@@ -140,7 +140,7 @@ DSH's plugin page for Strata Context has a **Strata settings** section (Web / De
 | Remind the model to fold | on | `STRATA_NUDGE=off` also turns it off |
 | Archive location | `<DSH_HOME>/strata` | Applies to new sessions; open sessions keep their folder |
 | Archive size warning | 1024 MB | Above it the log and `/strata detail` warn; the warning deletes nothing |
-| Archive size cap | 0 (no cap) | Above 0, when all archives together pass it, the oldest full-text files of ended sessions are deleted; the current session, sessions archived in DSH and fold records are kept. `STRATA_SHADOW_MAX_MB` wins |
+| Archive size cap | 0 (no cap) | Above 0, when all archives together pass it, the oldest full-text files of ended sessions are deleted; the current session, sessions archived in DSH and fold records are kept. When the archive state cannot be read (e.g. TUI), nothing of ended sessions is deleted and writing goes on with a warning. `STRATA_SHADOW_MAX_MB` wins |
 | Keep archives of ended sessions | 0 days (never delete) | Above 0, archives of sessions unused for that many days are deleted automatically, sessions archived in DSH included |
 
 **Restore defaults** clears every value on the page. The values are stored in the profile's `cordis.patch.yml` under the `strata-gate` id, so headless and TUI profiles can set them there too (for example `mode: quality`). Internal knobs (cache price ratio, upgrade factor, minimum batch, L1 limits) stay environment-only.
@@ -181,7 +181,7 @@ Nothing needs to be configured; the defaults are tuned for a 1M-token window. Be
 | `STRATA_SHADOW_DIR` | `<DSH_HOME>/strata` | Archive root (settings page: archive location) |
 | `STRATA_ARCHIVE_MAX_MB` | 1024 | Warn when all archives together exceed this; `0` never warns; the warning deletes nothing |
 | `STRATA_ARCHIVE_KEEP_DAYS` | 0 | Delete archives of ended sessions unused for this many days; `0` never deletes |
-| `STRATA_SHADOW_MAX_MB` | unset (no cap) | Archive cap; wins over the settings page's size cap (`STRATA_SHADOW_MAX_BYTES` wins over both). Above it the oldest full-text files of ended sessions are deleted; the current session, sessions open in another running DSH, sessions archived in DSH, and every session's fold records and card list are kept. If only those are left, writing goes on over the cap with a warning. Up to 0.5.5 the cap was 128 MB by default |
+| `STRATA_SHADOW_MAX_MB` | unset (no cap) | Archive cap; wins over the settings page's size cap (`STRATA_SHADOW_MAX_BYTES` wins over both). Above it the oldest full-text files of ended sessions are deleted; the current session, sessions open in another running DSH, sessions archived in DSH, and every session's fold records and card list are kept. If only those are left, writing goes on over the cap with a warning. When the archive state cannot be read (e.g. TUI), archived sessions cannot be recognized and the old rule applies: they are deleted like any ended session. Up to 0.5.5 the cap was 128 MB by default |
 | `STRATA_IGNORE_CONFLICTS` | unset | `1` skips the takeover check (not recommended) |
 
 The engine row's compaction thresholds (`thresholdRatio` 0.8, `headroomTokens` 65536, `retainTokens` 8192) can be overridden in the profile's `cordis.patch.yml` under the `compaction-strata` id.

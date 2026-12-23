@@ -140,7 +140,7 @@ DSH 插件页里 Strata 分层上下文的详情下面有 **Strata 设置**（We
 | 提醒模型折叠 | 开 | 环境变量 `STRATA_NUDGE=off` 也能关掉 |
 | 存档位置 | `<DSH_HOME>/strata` | 对新会话生效；已打开的会话继续用原来的文件夹 |
 | 存档大小提醒上限 | 1024 MB | 超过时在日志和 `/strata detail` 里提醒；提醒本身不删文件 |
-| 存档总量上限 | 0（不设上限） | 大于 0 时，所有存档加起来超过它，会删已结束会话里最旧的原文文件；当前会话、DSH 里已归档的会话和折叠记录不删。`STRATA_SHADOW_MAX_MB` 优先 |
+| 存档总量上限 | 0（不设上限） | 大于 0 时，所有存档加起来超过它，会删已结束会话里最旧的原文文件；当前会话、DSH 里已归档的会话和折叠记录不删。读不到归档状态时（例如 TUI），已结束会话的原文一律不删，照常写入并警告。`STRATA_SHADOW_MAX_MB` 优先 |
 | 已结束会话的存档保留天数 | 0 天（从不删除） | 大于 0 时，超过这么多天没用过的会话存档会被自动删除，DSH 里已归档的会话也一样 |
 
 **恢复默认** 会清掉设置页上的全部值。这些值存在 profile 的 `cordis.patch.yml` 里 `strata-gate` 这个 id 下，所以 headless、TUI 等 profile 也可以直接在那里写（例如 `mode: quality`）。内部参数（缓存价格比、升级系数、最小批量、L1 上限）仍然只用环境变量。
@@ -181,7 +181,7 @@ DSH 插件页里 Strata 分层上下文的详情下面有 **Strata 设置**（We
 | `STRATA_SHADOW_DIR` | `<DSH_HOME>/strata` | 存档根目录（设置页：存档位置） |
 | `STRATA_ARCHIVE_MAX_MB` | 1024 | 所有存档加起来超过这个值时提醒；`0` 不提醒；提醒本身不删文件 |
 | `STRATA_ARCHIVE_KEEP_DAYS` | 0 | 删除超过这么多天没用过的已结束会话的存档；`0` 从不删除 |
-| `STRATA_SHADOW_MAX_MB` | 不设（无上限） | 存档上限，优先于设置页的总量上限（`STRATA_SHADOW_MAX_BYTES` 又优先于它）。超过时删已结束会话里最旧的原文文件；当前会话、其他正在运行的 DSH 打开的会话、DSH 里已归档的会话、所有会话的折叠记录和卡片列表都不删。只剩这些时照常写入并记一条警告。0.5.5 及以前默认是 128 MB |
+| `STRATA_SHADOW_MAX_MB` | 不设（无上限） | 存档上限，优先于设置页的总量上限（`STRATA_SHADOW_MAX_BYTES` 又优先于它）。超过时删已结束会话里最旧的原文文件；当前会话、其他正在运行的 DSH 打开的会话、DSH 里已归档的会话、所有会话的折叠记录和卡片列表都不删。只剩这些时照常写入并记一条警告。读不到归档状态时（例如 TUI）无法识别已归档会话，按旧规则删。0.5.5 及以前默认是 128 MB |
 | `STRATA_IGNORE_CONFLICTS` | 不设 | 设为 `1` 跳过接管检查（不建议） |
 
 引擎行的压缩阈值（`thresholdRatio` 0.8、`headroomTokens` 65536、`retainTokens` 8192）可以在 profile 的 `cordis.patch.yml` 里按 `compaction-strata` 这个 id 覆盖。

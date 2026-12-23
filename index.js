@@ -1123,8 +1123,12 @@ export default class StrataEngine extends BasicCompactionEngine {
     const incoming = Buffer.byteLength(body);
     // No cap unless STRATA_SHADOW_MAX_BYTES / _MB or the settings page sets one.
     const cap = shadowMaxBytes(process.env, readSettings().archiveCapMB);
-    // Sessions archived in DSH keep their archives under a cap too.
+    // Sessions archived in DSH keep their archives under a cap too. When the
+    // archive state cannot be read (TUI, headless), a cap from the settings
+    // page deletes nothing, since its text promises archived sessions are
+    // kept; a cap from STRATA_SHADOW_MAX_BYTES / _MB keeps the old rotation.
     const archived = cap > 0 ? readArchiveState(this.ctx) : null;
+    const capFromEnv = shadowMaxBytes(process.env, 0) > 0;
     const rotation = cap > 0
       ? rotateShadow({
         dir: shadow,
@@ -1134,6 +1138,7 @@ export default class StrataEngine extends BasicCompactionEngine {
         sessionKey: warnKey,
         cap,
         keepSession: (key) => archived.ids.has(key),
+        keepEnded: !archived.known && !capFromEnv,
       })
       : { ok: true, deleted: 0, freed: 0, used: 0, cap: 0, oversize: false, overCap: false, failed: false };
     if (!rotation.ok) {
