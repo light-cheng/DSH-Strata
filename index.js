@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BasicCompactionEngine } from "@deepseek-ai/dsh-compaction-basic";
 import { CompactionId, compactCheckpointSource, toolPairingBalancedAfter, toolPairingBalancedBefore } from "@deepseek-ai/dsh-compaction";
@@ -18,12 +18,26 @@ import { estimateFold, isRejection, kTokens, landingGate, StrataRejection } from
 import { archiveRootFor, recordCard, slashPath } from "./lib/archive.js";
 import { readSettings } from "./lib/settings.js";
 import { readArchiveState } from "./lib/retention.js";
-import { claimSourceFolder, recordSessionSource } from "./lib/follow.js";
+import { claimSourceFolder, currentSessionRoot, recordSessionSource } from "./lib/follow.js";
 import { scheduleScrub } from "./lib/scrub.js";
 import { foreignAgent } from "./lib/agent-scope.js";
 
 /** Raw capture retries a failed source lookup at most this often. */
 const SOURCE_RETRY_MS = 60_000;
+
+/** A cheap fingerprint of an archive folder and its source.json: changes when either is removed or replaced. */
+function folderPrint(dir) {
+  // The folder by inode only: its mtime moves with every file saved into it.
+  const part = (path, full) => {
+    try {
+      const st = statSync(path);
+      return full ? `${st.ino}:${st.size}:${st.mtimeMs}` : String(st.ino);
+    } catch {
+      return "-";
+    }
+  };
+  return `${part(dir, false)}|${part(join(dir, "source.json"), true)}`;
+}
 const MARK = "Strata card.";
 const SUMMARY_OPEN_TAG = "<compacted-summary>";
 const SUMMARY_CLOSE_TAG = "</compacted-summary>";
@@ -1167,47 +1181,44 @@ export default class StrataEngine extends BasicCompactionEngine {
 
   /**
    * The one entry for every use of a session archive folder (fold save, raw
-   * capture, ensureArchiveDir): claim the folder for this id, synchronously
-   * and before any DSH lookup (lib/follow.js claimSourceFolder; cached per
-   * session and folder once checked), then, once per session and process,
-   * record where DSH keeps the session (source.json) so the archive can follow
-   * it if the session is deleted from disk. The lookup is async and never
-   * blocks the caller; with `throttle` (raw capture, once per tool result) a
-   * failed lookup is retried at most once a minute. Never throws.
+   * capture, ensureArchiveDir): claim the folder for this id and the current
+   * session root, synchronously and before any DSH lookup (lib/follow.js
+   * claimSourceFolder), then, once per session and folder, record where DSH
+   * keeps the session (source.json) so the archive can follow it if the
+   * session is deleted from disk. Both results are cached per session and
+   * folder, keyed by a cheap stat of the folder (inode) and its source.json
+   * (inode, size, mtime), so a folder that is removed or replaced is claimed and
+   * recorded again. The lookup is async and never blocks the caller; with
+   * `throttle` (raw capture, once per tool result) a failed lookup is retried
+   * at most once a minute. Never throws.
    */
   noteSessionSource(key, dir, { throttle = false } = {}) {
     try {
       if (!key || key === DEFAULT_KEY || !dir) return;
       const slot = `${key}\0${dir}`;
-      this.claimedDirs ??= new Map();
-      if (!this.claimedDirs.has(slot)) this.claimedDirs.set(slot, claimSourceFolder(key, dir));
-      if (this.claimedDirs.get(slot) === "conflict") return;
-      this.sourceNoted ??= new Map();
-      let state = this.sourceNoted.get(slot);
-      if (!state) {
-        state = { busy: false, done: false, retryAt: 0 };
-        this.sourceNoted.set(slot, state);
+      this.sourceSlots ??= new Map();
+      let entry = this.sourceSlots.get(slot);
+      const print = folderPrint(dir);
+      if (!entry || entry.print !== print) {
+        const claim = claimSourceFolder(key, dir, currentSessionRoot(this.ctx));
+        entry = { print: folderPrint(dir), claim, busy: false, done: false, retryAt: 0 };
+        this.sourceSlots.set(slot, entry);
       }
-      if (state.busy || state.done) return;
-      if (throttle && Date.now() < state.retryAt) return;
-      state.busy = true;
-      const retryLater = () => {
-        state.busy = false;
-        state.retryAt = Date.now() + SOURCE_RETRY_MS;
+      if (entry.claim === "conflict" || entry.busy || entry.done) return;
+      if (throttle && Date.now() < entry.retryAt) return;
+      entry.busy = true;
+      const finish = (done) => {
+        entry.busy = false;
+        if (done) entry.done = true;
+        else entry.retryAt = Date.now() + SOURCE_RETRY_MS;
+        // Our own writes are not a replacement.
+        if (this.sourceSlots.get(slot) === entry) entry.print = folderPrint(dir);
       };
       recordSessionSource(this.ctx, key, dir).then((out) => {
-        if (out.written) {
-          state.busy = false;
-          state.done = true;
-        } else if (out.reason === "conflict") {
-          state.busy = false;
-          state.done = true;
-          this.claimedDirs.set(slot, "conflict");
-        } else {
-          // Not on disk yet (first turn): a later save, or raw capture after a minute, tries again.
-          retryLater();
-        }
-      }, retryLater);
+        if (out.reason === "conflict") entry.claim = "conflict";
+        // Not on disk yet (first turn): a later save, or raw capture after a minute, tries again.
+        finish(out.written || out.reason === "conflict");
+      }, () => finish(false));
     } catch {}
   }
 
