@@ -95,7 +95,7 @@ assert.equal(oversizeBlocked.ok, false);
 assert.equal(oversizeBlocked.failed, true);
 assert.equal(oversizeBlocked.oversize, true);
 assert.equal(shadowMaxBytes({ STRATA_SHADOW_MAX_BYTES: "128" }), 128);
-assert.equal(shadowMaxBytes({}), 128 * 1024 * 1024);
+assert.equal(shadowMaxBytes({}), 0, "no cap by default");
 
 rmSync(root, { recursive: true, force: true });
 console.log("shadow rotation checks passed");

@@ -219,6 +219,8 @@ test("detail: small window shows DSH's summary line and the lowered line; mode, 
 test("purge ended: warns first, deletes only ended sessions' archives on confirm", async () => {
   const { mkdirSync, writeFileSync, existsSync } = await import("node:fs");
   const { layer, agent } = setup();
+  // DSH's archive state is readable and lists nothing archived (lib/retention.js).
+  layer.engine.ctx.workspaceRegistry = { archivedSessionIds: [] };
   const archive = join(root, "archive");
   mkdirSync(join(archive, "old-session"), { recursive: true });
   writeFileSync(join(archive, "old-session", "fold-f1.json"), "{}");
