@@ -128,6 +128,8 @@ const CASES = [
   // [name, owner text, ages, expected to be kept]
   ["a live process", process.ppid, {}, true],
   ["a live process, idle for days", process.ppid, { ownerAge: 9 * DAY, fileAge: 9 * DAY }, true],
+  ["a live process, over a pid one digit longer", `${process.ppid}\n\n`, {}, true],
+  ["a live process, over a pid three digits longer", `${process.ppid}\n23\n`, {}, true],
   ["an exited process", DEAD, {}, false],
   ["no owner file", null, {}, false],
   ["an empty file", "", {}, true],
@@ -198,16 +200,18 @@ test("follow deleted: its own timer file does not make a leftover owner look fre
 
 // ------------------------------------------------------------------ real processes
 
-// Two writers, as when two DSH processes have one session open: each keeps
-// putting its own pid back, so the file really is rewritten all the time.
-for (const role of ["owner-engine", "owner-055"]) {
+// Two writers of this version, as when two DSH processes have one session open:
+// each keeps putting its own pid back, so the file really is rewritten all the
+// time. One writer of 0.5.5, which rewrites it anyway: two of those at once can
+// mix their pids into one that has exited, which no reader can tell.
+for (const [role, count] of [["owner-engine", 2], ["owner-055", 1]]) {
   test(`real processes (${role}): another process's cleanup never deletes a running session's original`, { timeout: 60_000 }, async () => {
     const archiveRoot = join(base, `real-${role}`);
     const dir = join(archiveRoot, "sess-live");
     mkdirSync(dir, { recursive: true });
     const cut = join(dir, CUT);
     writeFileSync(cut, "original text ".repeat(100));
-    const writers = await Promise.all([start(role, dir, "sess-live", archiveRoot), start(role, dir, "sess-live", archiveRoot)]);
+    const writers = await Promise.all(Array.from({ length: count }, () => start(role, dir, "sess-live", archiveRoot)));
     let looks = 0;
     const end = Date.now() + 2500;
     while (Date.now() < end && existsSync(cut)) {
@@ -218,9 +222,10 @@ for (const role of ["owner-engine", "owner-055"]) {
       await new Promise((resolve) => setImmediate(resolve));
     }
     const kept = existsSync(cut);
+    const text = readFileSync(join(dir, "owner"), "utf8");
     for (const child of writers) assert.equal(child.exitCode, null, "the session was running all along");
     await Promise.all(writers.map(stop));
-    assert.ok(kept, `the running session's original was deleted after ${looks} looks`);
+    assert.ok(kept, `the running session's original was deleted after ${looks} looks (owner now ${JSON.stringify(text)}, writers ${writers.map((child) => child.pid)})`);
     // Both gone: the same call deletes it, so the loop above really could have.
     writeFileSync(join(dir, "owner"), String(DEAD));
     rotateShadow({ dir: archiveRoot, incomingBytes: 10, protectPath: "", sessionKey: "sess-mine", cap: 100 });
@@ -234,7 +239,7 @@ test("owner: written once, left alone while it is right, taken over and repaired
   const engine = new Engine(fakeContext(), {});
   const dir = engine.ensureArchiveDir("sess-write");
   const file = join(dir, "owner");
-  assert.equal(readFileSync(file, "utf8"), String(process.pid));
+  assert.equal(readFileSync(file, "utf8"), `${process.pid}\n`);
   if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o600);
   utimesSync(file, 1000, 1000);
   engine.ensureArchiveDir("sess-write");
@@ -242,7 +247,7 @@ test("owner: written once, left alone while it is right, taken over and repaired
   for (const other of [String(DEAD), "", "12x"]) {
     writeFileSync(file, other);
     engine.ensureArchiveDir("sess-write");
-    assert.equal(readFileSync(file, "utf8"), String(process.pid));
+    assert.equal(readFileSync(file, "utf8"), `${process.pid}\n`);
   }
   assert.deepEqual(fs.readdirSync(dir), ["owner"], "no temp files");
 });
@@ -265,6 +270,6 @@ test("owner: a rename that keeps failing falls back to writing in place", () => 
     syncBuiltinESMExports();
   }
   assert.ok(tries > 1, "the rename was retried");
-  assert.equal(readFileSync(file, "utf8"), String(process.pid));
+  assert.equal(readFileSync(file, "utf8"), `${process.pid}\n`);
   assert.deepEqual(fs.readdirSync(join(file, "..")), ["owner"], "no temp files");
 });
