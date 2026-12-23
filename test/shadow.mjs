@@ -52,7 +52,11 @@ assert.equal(statSync(stranger).mode & 0o777, beforeMode);
 const left = listPluginShadows(root).map((file) => file.name);
 assert.equal(left.includes("cut-1000-aaaaaaa1.txt"), false);
 assert.equal(left.includes("cut-1004-aaaaaaa5.txt"), true);
-assert.ok(first.used + 250 <= Math.floor(cap * 0.8) || left.length === 1);
+assert.equal(left.includes("cut-1001-aaaaaaa2.txt"), false, "another session's flat files go first");
+// Flat files whose first line names the current session are kept (#39 review).
+assert.equal(left.includes("cut-1002-aaaaaaa3.txt"), true);
+assert.equal(left.includes("cut-1003-aaaaaaa4.txt"), true);
+assert.equal(first.overCap, true, "only the current session's files are left: the write goes over the cap");
 
 const huge = rotateShadow({
   dir: root,

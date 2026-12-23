@@ -51,16 +51,31 @@ export function shadowFileBody(sessionKey, body) {
  * are kept, and only the settings page's size warning speaks above 1 GB).
  * STRATA_SHADOW_MAX_BYTES, then STRATA_SHADOW_MAX_MB, win over the settings
  * page's optional cap (`pageMB`), so a user who set either keeps the old
- * rotation.
+ * rotation. An explicit `0` in either means no cap and still wins (BYTES=0
+ * over MB, either over the page). Empty, blank, negative or non-numeric
+ * values count as unset.
  */
 export function shadowMaxBytes(env = process.env, pageMB = 0) {
-  const bytes = Number(env.STRATA_SHADOW_MAX_BYTES);
-  if (Number.isFinite(bytes) && bytes > 0) return Math.floor(bytes);
-  const mb = Number(env.STRATA_SHADOW_MAX_MB);
-  if (Number.isFinite(mb) && mb > 0) return Math.floor(mb * 1024 * 1024);
+  const bytes = envNumber(env.STRATA_SHADOW_MAX_BYTES);
+  if (bytes !== undefined) return Math.floor(bytes);
+  const mb = envNumber(env.STRATA_SHADOW_MAX_MB);
+  if (mb !== undefined) return Math.floor(mb * 1024 * 1024);
   const page = Number(pageMB);
   if (Number.isFinite(page) && page > 0) return Math.floor(page * 1024 * 1024);
   return 0;
+}
+
+/** True when STRATA_SHADOW_MAX_BYTES or _MB is set to a usable number (0 included). */
+export function envCapSet(env = process.env) {
+  return envNumber(env.STRATA_SHADOW_MAX_BYTES) !== undefined || envNumber(env.STRATA_SHADOW_MAX_MB) !== undefined;
+}
+
+function envNumber(value) {
+  if (value === undefined || value === null) return undefined;
+  const text = String(value).trim();
+  if (!text) return undefined;
+  const number = Number(text);
+  return Number.isFinite(number) && number >= 0 ? number : undefined;
 }
 
 function readSessionKey(file) {
@@ -120,12 +135,14 @@ export function listShadowEntries(dir, alive = processAlive) {
     if (entry.isFile() && isPluginShadowName(entry.name)) {
       try {
         const info = statSync(path);
+        // Flat files from before per-session folders: the first line
+        // (`# strata-session X`) is the only owner record; "" = unknown.
         entries.push({
           name: entry.name,
           path,
           size: info.size,
           mtimeMs: info.mtimeMs,
-          sessionKey: "",
+          sessionKey: readSessionKey(path),
           legacy: true,
           live: false,
         });
@@ -135,7 +152,8 @@ export function listShadowEntries(dir, alive = processAlive) {
     if (!entry.isDirectory()) continue;
     const live = ownerPid(path) ? alive(ownerPid(path)) : false;
     for (const file of listPluginShadows(path)) {
-      entries.push({ ...file, legacy: false, live, sessionKey: file.sessionKey || entry.name });
+      // The folder decides whose file it is; a text's first line never overrides it.
+      entries.push({ ...file, legacy: false, live, sessionKey: entry.name });
     }
   }
   return entries;
@@ -149,12 +167,15 @@ export function listShadowEntries(dir, alive = processAlive) {
  * records and card list. When only those are left the write goes ahead over
  * the cap (`overCap`), because refusing it would drop the span's only copy.
  * `keepSession(key)` true also keeps a session's files (sessions archived in
- * DSH). `keepEnded` keeps every ended session's and legacy file too (a cap
- * from the settings page while the archive state is unknown), so nothing is
- * deleted and an over-cap write is only flagged. `ok` is false only when a
- * delete failed.
+ * DSH); for flat legacy files it reads the owner from their first line.
+ * `keepUnowned` keeps flat legacy files with no owner line (a cap from the
+ * settings page). `keepEnded` keeps every ended session's and legacy file
+ * (archive state unknown and not safe to guess), so nothing is deleted and
+ * an over-cap write is only flagged. A cap of 0 (no cap) returns at once
+ * without scanning. `ok` is false only when a delete failed.
  */
-export function rotateShadow({ dir, incomingBytes, protectPath, protectPaths = [], sessionKey, cap, unlink = unlinkSync, alive = processAlive, keepSession = () => false, keepEnded = false }) {
+export function rotateShadow({ dir, incomingBytes, protectPath, protectPaths = [], sessionKey, cap, unlink = unlinkSync, alive = processAlive, keepSession = () => false, keepEnded = false, keepUnowned = false }) {
+  if (!(cap > 0)) return { ok: true, deleted: 0, freed: 0, used: 0, cap: 0, oversize: false, overCap: false, failed: false };
   const files = listShadowEntries(dir, alive);
   const protect = new Set([protectPath, ...protectPaths].filter(Boolean).map((path) => resolve(path)));
   const current = sanitizeSessionKey(sessionKey);
@@ -171,6 +192,12 @@ export function rotateShadow({ dir, incomingBytes, protectPath, protectPaths = [
     if (protect.has(file.path)) continue;
     if (INDEX_NAME.test(file.name)) continue;
     if (file.legacy) {
+      if (!file.sessionKey) {
+        if (!keepUnowned) legacy.push(file);
+        continue;
+      }
+      const owner = sanitizeSessionKey(file.sessionKey);
+      if (owner === current || keepSession(owner)) continue;
       legacy.push(file);
       continue;
     }

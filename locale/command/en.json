@@ -163,6 +163,7 @@
     "keptUnknown": "Kept: {sessions} session(s) whose DSH archive state could not be read (this profile has no session archive, or it is not ready yet).",
     "includeArchived": "To delete those too: /strata purge ended archived"
   },
+  "purgeUsage": "Usage: /strata purge [confirm] · /strata purge ended [confirm] · /strata purge ended archived [confirm]. Nothing was deleted.",
   "mode": {
     "cost": "Cost first",
     "quality": "Quality first",
