@@ -164,3 +164,41 @@ test("lock files are leftovers: not counted, removed by purge, swept like temp f
   writeFileSync(join(dir, "cards.json.lock"), "1 x\n".repeat(100));
   assert.equal(A.archiveBytes(dir), 10);
 });
+
+test("mergeCards adds entries under the lock and keeps ids already there", () => {
+  const dir = folder();
+  writeFileSync(join(dir, "cards.json"), JSON.stringify({ "cut-1-aaaaaaaa": { seqs: [1], toolCallIds: ["mine"] } }));
+  assert.equal(A.mergeCards(dir, { "cut-1-aaaaaaaa": { seqs: [9], toolCallIds: ["theirs"] }, "cut-2-bbbbbbbb": { seqs: [2], toolCallIds: [] } }), true);
+  const index = cards(dir);
+  assert.deepEqual(index["cut-1-aaaaaaaa"].toolCallIds, ["mine"]);
+  assert.ok(index["cut-2-bbbbbbbb"]);
+  assert.deepEqual(locks(dir), []);
+  assert.equal(A.mergeCards(dir, {}), true);
+});
+
+test("mergeCards waits out a live holder only briefly and says it did not land", { timeout: 30_000 }, async () => {
+  const dir = folder();
+  const holder = start("cards-lock-hold", dir, "s");
+  await holder.ready;
+  assert.equal(A.mergeCards(dir, { "cut-1-aaaaaaaa": { seqs: [1], toolCallIds: [] } }), false);
+  holder.proc.kill("SIGKILL");
+  await exited(holder.proc);
+  assert.equal(A.mergeCards(dir, { "cut-1-aaaaaaaa": { seqs: [1], toolCallIds: [] } }), true);
+});
+
+test("the folder moved away mid-write (a purge): made again and written once more", async () => {
+  const dir = folder();
+  writeFileSync(join(dir, "cards.json"), JSON.stringify({ "cut-0-00000000": { seqs: [0], toolCallIds: [] } }));
+  const moved = `${dir}-moved`;
+  let once = false;
+  await withFs({ renameSync: (real) => (from, to) => {
+    if (!once && to.endsWith("cards.json")) {
+      once = true;
+      real(dir, moved); // the purge takes the folder, lock included
+    }
+    real(from, to);
+  } }, () => A.recordCard(dir, "cut-1-aaaaaaaa", { seqs: [1], toolCallIds: [] }));
+  assert.ok(cards(dir)["cut-1-aaaaaaaa"], "written into the folder made again");
+  assert.deepEqual(locks(dir), []);
+  assert.ok(cards(moved)["cut-0-00000000"], "the moved folder keeps what it had");
+});
