@@ -315,8 +315,10 @@ export default class StrataGate {
     // again as soon as the backend is first confirmed.
     let followRunning = false;
     let unwatchConfirm = null;
+    // Set when the gate is unloaded: a look waiting for the session service stops.
+    const followStop = { aborted: false };
     const follow = () => {
-      if (followRunning) return;
+      if (followRunning || followStop.aborted) return;
       followRunning = true;
       let root;
       try {
@@ -325,8 +327,8 @@ export default class StrataGate {
         followRunning = false;
         return;
       }
-      followDeletedSessions(ctx, root).then((result) => {
-        if (result?.reason === "backend-unconfirmed" && !unwatchConfirm) {
+      followDeletedSessions(ctx, root, { signal: followStop }).then((result) => {
+        if (result?.reason === "backend-unconfirmed" && !unwatchConfirm && !followStop.aborted) {
           unwatchConfirm = onRootConfirmed(() => {
             unwatchConfirm = null;
             follow();
@@ -359,6 +361,7 @@ export default class StrataGate {
     ctx.effect?.(() => () => {
       clearTimeout(timer);
       clearInterval(interval);
+      followStop.aborted = true;
       unwatchConfirm?.();
       setPageConfig(null);
     }, "strata: settings page values");
