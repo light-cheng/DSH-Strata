@@ -1562,3 +1562,53 @@ test("r3 2: service retries stop when asked and never keep the process alive", a
   assert.equal(out.status, 0, String(out.stderr));
   assert.ok(Date.now() - t < 10_000, "the process exits without waiting for the retry timer");
 });
+
+/** Call `step` right after the last check before a delete has asked whether the session is loaded. */
+function atLastCheck(w, step) {
+  let calls = 0;
+  w.hookLoaded((id) => {
+    if (new Error().stack.includes("lastCheck")) step(id, ++calls);
+    return undefined;
+  });
+}
+
+test("written to between the last check and the delete, by a process that is gone again: kept", async () => {
+  for (const change of [(s) => writeFileSync(join(s.archive, "cut-2-0123abcd.txt"), "new"), (s) => rmSync(join(s.archive, MISSING_FILE))]) {
+    resetFollowState();
+    const w = world();
+    const stay = await tracked(w, "sess-stay");
+    const s = await tracked(w, "sess-race");
+    w.deleteSession(s);
+    await w.sweep(1_000);
+    let calls = 0;
+    atLastCheck(w, (id, call) => {
+      calls = call;
+      if (call === 1) change(s);
+    });
+    const report = await w.sweep(1_000 + RECHECK_MS + 1);
+    assert.ok(calls >= 1);
+    assert.equal(report.deleted, 0);
+    assert.ok(existsSync(join(s.archive, "cut-1-0123abcd.txt")));
+    assert.ok(existsSync(stay.archive));
+  }
+});
+
+test("a check that fails after an archive was kept stops the look: nothing more is deleted, no time counts", async () => {
+  resetFollowState();
+  const w = world();
+  for (let i = 0; i < 10; i += 1) await tracked(w, `sess-stay-${i}`);
+  const gone = [await tracked(w, "sess-g1"), await tracked(w, "sess-g2")];
+  for (const s of gone) w.deleteSession(s);
+  await w.sweep(1_000);
+  const timers = () => gone.map((s) => readFileSync(join(s.archive, MISSING_FILE), "utf8"));
+  const before = timers();
+  // The first archive changes, so it is kept; the session list fails at the check after that, and is back for the next archive.
+  atLastCheck(w, (id, call) => {
+    if (call === 1) writeFileSync(join(gone[0].archive, "cut-2-0123abcd.txt"), "new");
+    if (call === 2) throw new Error("registry");
+  });
+  const report = await w.sweep(1_000 + RECHECK_MS + 1);
+  assert.equal(report.deleted, 0);
+  assert.equal(report.kept, "io-error");
+  assert.deepEqual(timers(), before);
+});
