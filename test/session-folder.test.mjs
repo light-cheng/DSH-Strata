@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { replies } from "./helpers/child.mjs";
 import { fakeAgent, fakeContext, FakeSession } from "./helpers/fake-dsh.mjs";
 
 const base = mkdtempSync(join(tmpdir(), "strata-folder-"));
@@ -431,24 +432,23 @@ test("the folder is claimed by another id between the look and the claim: anothe
   assert.deepEqual(contents(w.dir("late")), { "source.json": JSON.stringify({ v: 1, sessionId: "se.ss", root: w.sessions, pending: true }) });
 });
 
-test("two processes use Ab<i> and ab<i> for the first time at once: two folders each time", { skip: !IGNORES_CASE && "this disk tells case apart", timeout: 60_000 }, async () => {
+test("two processes use Ab<i> and ab<i> for the first time at once: two folders each time", { skip: !IGNORES_CASE && "this disk tells case apart", timeout: 60_000 }, async (t) => {
   const w = world();
   const rounds = 150;
-  const children = ["Ab", "ab"].map((prefix) => {
+  const workers = ["Ab", "ab"].map((prefix) => {
     const child = fork(fileURLToPath(new URL("./fixtures/folder-race.fixture.mjs", import.meta.url)), [w.archiveRoot, w.sessions, prefix, rounds], { stdio: ["ignore", "ignore", "inherit", "ipc"] });
-    const next = () => new Promise((resolve, reject) => {
-      child.once("message", resolve);
-      child.once("error", reject);
-    });
-    return { next, ready: next() };
+    t.after(() => child.kill("SIGKILL"));
+    return replies(child);
   });
-  await Promise.all(children.map((child) => child.ready));
-  const done = children.map((child) => child.next());
+  const [upper, lower] = [[], []];
   for (let i = 0; i < rounds; i += 1) {
+    // Both are at the door before it opens, every time.
+    for (const { at } of await Promise.all(workers.map((next) => next()))) assert.equal(at, i);
     writeFileSync(join(w.archiveRoot, `.go-${i}`), "");
-    await new Promise((resolve) => setImmediate(resolve));
+    const [a, b] = await Promise.all(workers.map((next) => next()));
+    upper.push(a.path);
+    lower.push(b.path);
   }
-  const [upper, lower] = await Promise.all(done);
   const plain = { upper: 0, lower: 0 };
   for (let i = 0; i < rounds; i += 1) {
     assert.equal(readFileSync(upper[i], "utf8"), `output of Ab${i}`);

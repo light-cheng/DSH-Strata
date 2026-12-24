@@ -302,7 +302,7 @@ test("purge removes a session's temp files and index backup, and its folder", ()
   for (const name of ["cards.json", "owner", "source.json", "missing.json", "fold-f1.json", "raw-0123456789abcdef.txt"]) writeFileSync(join(dir, `${name}.tmp-${DEAD}-0123abcd`), "x");
   const removed = A.purgeSessions(A.listSessionArchives(archive));
   assert.equal(existsSync(dir), false, existsSync(dir) ? readdirSync(dir).join() : "");
-  assert.deepEqual(removed, { sessions: 1, files: 2, bytes: 2, incomplete: 0, kept: 0 }, "only archive files are counted");
+  assert.deepEqual(removed, { sessions: 1, files: 2, bytes: 2, incomplete: 0, kept: 0, cut: 0 }, "only archive files are counted");
 });
 
 test("purge: a temp file that cannot be removed is not an archive file left behind", async () => {
@@ -315,7 +315,7 @@ test("purge: a temp file that cannot be removed is not an archive file left behi
     if (basename(String(path)) === basename(temp)) throw failure("EBUSY");
     return real(path);
   } }, () => A.purgeSessions([{ dir }]));
-  assert.deepEqual(removed, { sessions: 1, files: 1, bytes: 1, incomplete: 0, kept: 0 });
+  assert.deepEqual(removed, { sessions: 1, files: 1, bytes: 1, incomplete: 0, kept: 0, cut: 0 });
   assert.deepEqual(readdirSync(dir), [`missing.json.tmp-${DEAD}-0123abcd`]);
   A.sweepArchiveTemps(archive);
   assert.deepEqual(readdirSync(dir), [], "upkeep gets it later");

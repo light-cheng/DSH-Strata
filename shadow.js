@@ -71,7 +71,6 @@ export function listPluginShadows(dir) {
         path,
         size: info.size,
         mtimeMs: info.mtimeMs,
-        sessionKey: readSessionMark(path),
       });
     } catch {}
   }
@@ -204,7 +203,10 @@ export function rotateShadow({ dir, incomingBytes, protectPath, protectPaths = [
     }
     for (const [folder, picked] of folders) {
       const { state, gone } = deleteFiles(folder, picked, { inUse, unlink });
-      for (const file of picked) if (gone.has(file.name)) count(file);
+      for (const file of picked) {
+        if (gone.has(file.name)) count(file);
+        else if (state === "deleted") used -= file.size; // another cleanup has it, or had it
+      }
       if (state === "failed") {
         failed = true;
         break;

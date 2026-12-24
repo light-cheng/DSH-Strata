@@ -175,10 +175,15 @@ export function repairToolResult({ dir, toolCallId, text, turn, name, pathLabel,
   try {
     const bytes = Buffer.from(body, "utf8");
     const meta = { ...rawMeta(null, toolCallId, bytes), turn: turn ?? null, name: name || "", label: pathLabel || "", session };
-    intoFolder(dir, () => {
+    const back = intoFolder(dir, () => {
+      // The folder went and is back, with the original: it stays.
+      const there = existsSync(file) ? readExisting(file, toolCallId) : null;
+      if (there?.ok) return there;
       writeFileAtomic(file, bytes);
       writeFileAtomic(`${file}.meta.json`, JSON.stringify(meta));
+      return null;
     }, claim);
+    if (back) return back;
     return { ok: true, existed: false, repaired: true, path: file, bytes: bytes.length, sha256: meta.sha256, toolCallId, label: meta.label };
   } catch {
     return { ok: false, reason: "unwritable", toolCallId };

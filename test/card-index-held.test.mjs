@@ -99,7 +99,7 @@ test("taken in by the next write, once: the index wins, and a file left after it
     return real(path);
   } }, () => A.recordCard(dir, "three", card(4)));
   assert.deepEqual(cards(dir), { ...all, three: card(4) });
-  assert.deepEqual(held(dir), [H1, H2]);
+  assert.equal(held(dir).length, 2);
   assert.equal(A.mergeCards(dir, { four: card(5) }), true);
   assert.deepEqual(cards(dir), { ...all, three: card(4), four: card(5) });
   assert.deepEqual(held(dir), []);

@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { replies } from "./helpers/child.mjs";
 import { fakeAgent, fakeContext, FakeSession } from "./helpers/fake-dsh.mjs";
 
 const base = mkdtempSync(join(tmpdir(), "strata-owners-"));
@@ -37,14 +38,13 @@ async function open(root) {
   const child = fork(fileURLToPath(new URL("./fixtures/open-session.fixture.mjs", import.meta.url)), [root, "sess"], { stdio: ["ignore", "ignore", "inherit", "ipc"] });
   children.add(child);
   const gone = new Promise((resolve) => child.once("exit", () => resolve(children.delete(child))));
-  const reply = () => new Promise((resolve) => child.once("message", resolve));
+  const reply = replies(child);
   await reply();
   return {
     pid: child.pid,
     async tell(message) {
-      const done = reply();
       child.send(message);
-      return await done;
+      return await reply();
     },
     exit: () => (child.send("exit"), gone),
     kill: () => (child.kill("SIGKILL"), gone),

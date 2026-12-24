@@ -77,6 +77,14 @@ const go = (w, stop) => writeFileSync(`${w.gate}-${stop}`, "");
 const asides = (root) => readdirSync(root).filter((name) => name.startsWith(".purge-"));
 const hasOld = (dir) => A.readArchiveText(dir, CUT).ok && A.listFolds(dir).some((fold) => fold.topic === "old one") && CUT in A.readCardIndex(dir);
 
+/** What a writer of `count` results has saved: all of them. */
+async function landed(writer, count) {
+  const ids = await writer.got("landed");
+  assert.deepEqual(writer.messages.filter((message) => message.failed), []);
+  assert.equal(ids.length, count);
+  return ids;
+}
+
 function assertWritten(dir, ids) {
   assert.ok(ids.length, "the writer wrote something");
   for (const id of ids) assert.equal(A.readArchiveText(dir, id).text, `output ${id}`, id);
@@ -91,7 +99,7 @@ for (const stop of ["before-rename", "renamed"]) {
       const purge = run("purge", w.root, KEY, w.gate, stop);
       await reached(w, stop);
       const writer = run("write", w.root, KEY, 3, 0, still === "exited" ? "exit" : "");
-      const ids = await writer.got("landed");
+      const ids = await landed(writer, 3);
       if (still === "exited") await writer.exit;
       go(w, stop);
       const removed = await purge.got("result");
@@ -109,10 +117,10 @@ test("a second writer arrives while the archive is being put back", { timeout: 6
   const purge = run("purge", w.root, KEY, w.gate, "before-rename,before-back");
   await reached(w, "before-rename");
   // Written in the old folder: the reason it goes back.
-  const first = await run("write", w.root, KEY, 2, 0, "exit").got("landed");
+  const first = await landed(run("write", w.root, KEY, 2, 0, "exit"), 2);
   go(w, "before-rename");
   await reached(w, "before-back");
-  const second = await run("write", w.root, KEY, 2, 0, "exit").got("landed");
+  const second = await landed(run("write", w.root, KEY, 2, 0, "exit"), 2);
   go(w, "before-back");
   assert.equal((await purge.got("result")).kept, 1);
   assertWritten(w.dir, [...first, ...second]);
@@ -129,12 +137,10 @@ test("a file opened before the rename and finished after it", { timeout: 60_000 
   const late = join(w.dir, "cut-2-0123abcd.txt");
   let fd = fs.openSync(late, "w");
   go(w, "before-rename");
-  if (process.platform === "win32") fs.closeSync(fd); // the rename is refused, or tried again
-  else await reached(w, "renamed");
-  if (process.platform !== "win32") {
-    fs.writeSync(fd, "written late");
-    fs.closeSync(fd);
-  } else writeFileSync(late, "written late");
+  // Windows refuses the rename while it is open, and it is tried again.
+  if (process.platform !== "win32") await reached(w, "renamed");
+  fs.writeSync(fd, "written late");
+  fs.closeSync(fd);
   go(w, "renamed");
   assert.equal((await purge.got("result")).kept, 1);
   assert.equal(readFileSync(late, "utf8"), "written late");
@@ -173,7 +179,7 @@ for (const stop of ["renamed", "before-back"]) {
       if (reopened) {
         // A session taken up again puts it back itself.
         const writer = run("write", w.root, KEY, 2, 0, "exit");
-        ids = await writer.got("landed");
+        ids = await landed(writer, 2);
       } else assert.equal(await run("recover", w.root).got("result"), 1);
       assert.deepEqual(asides(w.root), []);
       assert.ok(hasOld(w.dir));
@@ -224,7 +230,7 @@ test("merging back: same-named files keep both sides", () => {
   put(w.dir, "clash", "new output");
   writeFileSync(join(w.dir, `${CUT}.txt`), "new text, same name");
   writeFileSync(join(w.dir, "fold-f1.json"), JSON.stringify({ id: "f1", tier: 1, topic: "new one", children: [] }));
-  writeFileSync(join(w.dir, "cards.json"), JSON.stringify({ fresh: { seqs: [9], toolCallIds: [] } }));
+  writeFileSync(join(w.dir, "cards.json"), JSON.stringify({ [CUT]: { seqs: [2], toolCallIds: [] }, fresh: { seqs: [9], toolCallIds: [] } }));
   writeFileSync(join(w.dir, "owner"), `${process.ppid}\n`);
   writeFileSync(join(w.dir, "notes.md"), "the user's, new");
   assert.equal(A.recoverAside(w.root), 1);
@@ -233,7 +239,10 @@ test("merging back: same-named files keep both sides", () => {
   const texts = readdirSync(w.dir).filter((name) => /^cut-.*\.txt$/.test(name)).map((name) => readFileSync(join(w.dir, name), "utf8")).sort();
   assert.deepEqual(texts, ["new text, same name", "original text"]);
   assert.equal(readFileSync(join(w.dir, `${CUT}.txt`), "utf8"), "new text, same name", "the newer file keeps the name");
-  assert.deepEqual(Object.keys(A.readCardIndex(w.dir)).sort(), [CUT, "fresh"].sort());
+  const [moved] = readdirSync(w.dir).filter((name) => /^cut-.*\.txt$/.test(name) && name !== `${CUT}.txt`).map((name) => name.slice(0, -4));
+  const seqs = Object.fromEntries(Object.entries(A.readCardIndex(w.dir)).map(([id, card]) => [id, card.seqs]));
+  assert.deepEqual(seqs, { [moved]: [1], [CUT]: [2], fresh: [9] }, "each card goes with its text");
+  assert.equal(A.readArchiveText(w.dir, moved).text, "original text");
   assert.equal(A.readArchiveText(w.dir, "clash").text, "new output");
   const raws = A.listDocuments(w.dir).filter((doc) => doc.kind === "raw");
   assert.deepEqual(raws.map((doc) => doc.text).sort(), ["new output", "old output", "one output"]);
@@ -280,7 +289,7 @@ test("a rename that is refused keeps the archive where it is", () => {
     fs.renameSync = real;
     syncBuiltinESMExports();
   }
-  assert.deepEqual(removed, { sessions: 0, files: 0, bytes: 0, incomplete: 1, kept: 0 });
+  assert.deepEqual(removed, { sessions: 0, files: 0, bytes: 0, incomplete: 1, kept: 0, cut: 0 });
   assert.ok(hasOld(w.dir));
 });
 
@@ -288,7 +297,7 @@ test("changed between the listing and the delete: kept, by a writer already gone
   const w = world();
   const rows = A.endedArchives(w.root);
   writeFileSync(join(w.dir, "cut-2-0123abcd.txt"), "new");
-  assert.deepEqual(A.purgeSessions(rows), { sessions: 0, files: 0, bytes: 0, incomplete: 0, kept: 1 });
+  assert.deepEqual(A.purgeSessions(rows), { sessions: 0, files: 0, bytes: 0, incomplete: 0, kept: 1, cut: 0 });
   assert.ok(existsSync(join(w.dir, "cut-2-0123abcd.txt")) && hasOld(w.dir));
 });
 
@@ -436,7 +445,7 @@ for (const [stop, gone] of [["before-rename", 0], ["renamed", 0], ["deleting", 1
     const w = capped();
     const rotation = run("rotate", w.root, KEY, w.gate, stop);
     await reached(w, stop);
-    const ids = await run("write", w.root, KEY, 2).got("landed");
+    const ids = await landed(run("write", w.root, KEY, 2), 2);
     go(w, stop);
     const result = await rotation.got("result");
     assert.equal(result.ok, true, "the write that asked for room goes ahead");

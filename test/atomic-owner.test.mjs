@@ -48,7 +48,8 @@ startedAgo(HOUR);
 let running = 0;
 const realKill = process.kill;
 process.kill = (pid, signal) => {
-  if (signal !== 0 || pid === DEAD || !String(DEAD).startsWith(String(pid))) return realKill.call(process, pid, signal);
+  const real = [process.pid, process.ppid, ...[...children].map((child) => child.pid)].includes(pid);
+  if (signal !== 0 || pid === DEAD || real || !String(DEAD).startsWith(String(pid))) return realKill.call(process, pid, signal);
   if (pid === running) return true;
   throw Object.assign(new Error("ESRCH"), { code: "ESRCH" });
 };
@@ -557,5 +558,5 @@ test("owner: a rename that keeps failing falls back to writing in place", () => 
   }
   assert.ok(tries > 1, "the rename was retried");
   assert.equal(readFileSync(file, "utf8"), `${process.pid}\n`);
-  assert.deepEqual(fs.readdirSync(join(file, "..")).map((name) => name.replace(/old-.*/, "old")).sort(), ["owner", `owner.${process.pid}`, "owner.old"].sort(), "no temp files");
+  assert.deepEqual(fs.readdirSync(join(file, "..")).map((name) => name.replace(/old-.*/, "old")).sort(), ["owner", `owner.${process.pid}`, "owner.old", "owner.old"].sort(), "no temp files; what it said, and that this one was written in place");
 });
