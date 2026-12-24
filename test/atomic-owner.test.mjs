@@ -347,6 +347,58 @@ test("purge ended says why an archive of 0.5.5 is kept, before and after the con
   }
 });
 
+// What a confirmed purge may get wrong: two DSH with 0.5.5 had the session open
+// and the one still open has been quiet. The user is told before the confirm.
+test("purge ended says before the confirm how many archives 0.5.5 left", async () => {
+  const quiet = { ownerAge: 3 * DAY, fileAge: 3 * DAY };
+  const add = (w, key, owner, age) => {
+    const dir = join(w.archiveRoot, key);
+    mkdirSync(dir);
+    for (const [name, text] of [["owner", String(owner)], [CUT, `# strata-session ${key}\n`]]) {
+      writeFileSync(join(dir, name), text);
+      utimesSync(join(dir, name), (w.now - age) / 1000, (w.now - age) / 1000);
+    }
+  };
+  startedAgo(9 * DAY);
+  try {
+    for (const [language, words, kept] of [["en", (count) => `Of the archives to delete, ${count} came from version 0.5.5 or earlier`, "Kept 1 archive(s) left by an older Strata"], ["zh", (count) => `要删除的存档中，有 ${count} 个由 0.5.5 或更早的版本留下`, "保留了 1 个旧版 Strata"]]) {
+      const any = words("").split(/ {2}/)[0];
+      for (const command of ["purge ended", "purge ended archived"]) {
+        const text = (w, more = "") => purge(w, command + more, language).text;
+        const lines = (w) => text(w).split("\n");
+        const label = `${language} ${command}`;
+
+        const old = await world(DEAD, quiet);
+        assert.equal(lines(old).length, 3, label);
+        assert.ok(lines(old)[1].startsWith(words(1)), `${label}: right after what will be deleted`);
+        assert.ok(existsSync(old.cut));
+        assert.ok(!text(old, " confirm").includes(any), `${label}: nothing left to warn of after the delete`);
+        assert.equal(existsSync(old.cut), false);
+
+        for (const owner of [GONE, null, ""]) assert.ok(!text(await world(owner, quiet)).includes(any), `${label}: none of 0.5.5`);
+        for (const [owner, age] of [[DEAD, {}], [process.ppid, quiet]]) assert.ok(!text(await world(owner, age)).includes(any), `${label}: a kept one is not one to delete`);
+
+        // Two old ones to delete, one of this version, one old one that is kept.
+        const mixed = await world(DEAD, quiet);
+        add(mixed, "sess-old", DEAD, 2 * DAY);
+        add(mixed, "sess-new", GONE, 2 * DAY);
+        add(mixed, "sess-fresh", DEAD, HOUR);
+        assert.ok(lines(mixed)[0].includes(language === "en" ? "3 session(s)" : "3 个会话"), label);
+        assert.ok(lines(mixed)[1].startsWith(words(2)), label);
+        assert.ok(lines(mixed)[2].startsWith(kept), label);
+
+        // Archived in DSH: only `archived` deletes it, so only then it counts.
+        const archived = await world(DEAD, quiet);
+        add(archived, "sess-old", DEAD, 2 * DAY);
+        archived.ctx.get("workspaceRegistry").archivedSessionIds.push("sess-x");
+        assert.ok(text(archived).includes(words(command === "purge ended" ? 1 : 2)), label);
+      }
+    }
+  } finally {
+    startedAgo(HOUR);
+  }
+});
+
 // ------------------------------------------------------------------ real processes
 
 // Two writers of this version, as when two DSH processes have one session open:
