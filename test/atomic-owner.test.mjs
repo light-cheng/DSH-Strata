@@ -375,6 +375,11 @@ test("purge ended says before the confirm how many archives 0.5.5 left", async (
         assert.ok(!text(old, " confirm").includes(any), `${label}: nothing left to warn of after the delete`);
         assert.equal(existsSync(old.cut), false);
 
+        // An older DSH may have opened it again since, and written nothing.
+        startedAgo(HOUR);
+        assert.ok(text(await world(DEAD, quiet)).includes(words(1)), `${label}: also after a restart`);
+        startedAgo(9 * DAY);
+
         for (const owner of [GONE, null, ""]) assert.ok(!text(await world(owner, quiet)).includes(any), `${label}: none of 0.5.5`);
         for (const [owner, age] of [[DEAD, {}], [process.ppid, quiet]]) assert.ok(!text(await world(owner, age)).includes(any), `${label}: a kept one is not one to delete`);
 
