@@ -110,7 +110,7 @@ async function world(owner, { ownerAge = 0, fileAge = 0, fresh = [] } = {}) {
   const ctx = fakeContext({
     services: {
       workspaceRegistry: { archivedSessionIds: [] },
-      sessions: { get: () => undefined },
+      sessions: { get: () => undefined, list: () => [] },
       sessionPersistence: { config: { root: sessionsRoot }, async stat() { return existsSync(log) ? { location: { kind: "jsonl", path: log } } : undefined; } },
     },
   });

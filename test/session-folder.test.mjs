@@ -45,7 +45,7 @@ function world() {
     sessions,
     dir: (name) => join(archiveRoot, name),
     ctx: {
-      sessions: { get: (id) => loaded.get(id) },
+      sessions: { get: (id) => loaded.get(id), list: () => [...loaded].map(([id, session]) => ({ id, ...session })) },
       sessionPersistence: { config: { root: sessions }, stat: async (id) => (existsSync(log(id)) ? { location: { kind: "jsonl", path: log(id) } } : undefined) },
     },
     up(id) {
@@ -334,8 +334,8 @@ test("no cleanup touches the hashed folder of an open or archived session", asyn
     text(dir, "a.b", "x".repeat(500));
     text(w.dir("ended"), "ended", "x".repeat(500));
     for (const folder of [dir, w.dir("ended")]) utimesSync(join(folder, "cut-1-0123abcd.txt"), 1, 1);
-    const ctx = fakeContext({ services: { workspaceRegistry: { archivedSessionIds } } });
-    const layer = { settings: { archiveDir: w.archiveRoot }, engine: { ctx, sessionState: new Map(open.map((id) => [id, {}])) }, dir: () => w.dir("mine"), state: () => ({ key: "mine" }) };
+    const ctx = fakeContext({ services: { workspaceRegistry: { archivedSessionIds }, sessions: { list: () => open.map((id) => ({ id })) } } });
+    const layer = { settings: { archiveDir: w.archiveRoot }, engine: { ctx, sessionState: new Map() }, dir: () => w.dir("mine"), state: () => ({ key: "mine" }) };
     runCommand(layer, fakeAgent(new FakeSession({ id: "mine" })), "purge ended confirm", { language: "en" });
     assert.equal(existsSync(w.dir("ended")), false);
     assert.ok(existsSync(dir));

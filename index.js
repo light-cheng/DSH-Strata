@@ -15,6 +15,7 @@ import { inBatch } from "./lib/marker.js";
 import { isRuntimeSnapshot } from "./lib/stratum.js";
 import { isCancellation, markBusy, recordActivityError, recordActivityRejection, recordUsage } from "./lib/activity.js";
 import { estimateFold, isRejection, kTokens, landingGate, StrataRejection } from "./lib/economics.js";
+import { openSessions } from "./lib/open-sessions.js";
 import { archiveRootFor, cardIndexFromLog, recordCard, recoverAside, slashPath } from "./lib/archive.js";
 import { claimOwner, intoFolder } from "./lib/owner.js";
 import { readSettings } from "./lib/settings.js";
@@ -368,12 +369,12 @@ export default class StrataEngine extends BasicCompactionEngine {
   usageScheduled = new WeakSet();
   pendingCuts = null;
   /**
-   * Sessions whose agent runs under a preset that kept another compaction
+   * Sessions (the objects, so it needs no limit) whose agent runs under a preset that kept another compaction
    * engine (the chat preset with takeOverChatPreset off). The root-scope
    * engine receives every agent's events; it leaves these alone. Filled from
    * agent/status, which DSH emits before a turn's first tool result.
    */
-  foreignSessions = new Set();
+  foreignSessions = new WeakSet();
   /** Marker other plugin rows use to recognize this engine behind ctx.compaction. */
   strataLayer = null;
 
@@ -440,20 +441,13 @@ export default class StrataEngine extends BasicCompactionEngine {
    */
   leavesAlone(agent) {
     const foreign = foreignAgent(this.ctx, agent);
-    const id = agent?.session?.id;
-    if (typeof id === "string" && id) {
-      if (!foreign) this.foreignSessions.delete(id);
-      else {
-        this.foreignSessions.add(id);
-        while (this.foreignSessions.size > MAX_TRACKED_SESSIONS) this.foreignSessions.delete(this.foreignSessions.values().next().value);
-      }
-    }
+    const session = agent?.session;
+    if (session && typeof session === "object") this.foreignSessions[foreign ? "add" : "delete"](session);
     return foreign;
   }
 
   foreignSession(session) {
-    const id = session?.id;
-    return typeof id === "string" && this.foreignSessions.has(id);
+    return this.foreignSessions.has(session);
   }
 
   controlState() {
@@ -1182,6 +1176,8 @@ export default class StrataEngine extends BasicCompactionEngine {
     // cannot be read. Flat legacy files with no owner line are kept under a
     // settings-page cap and rotated under an env cap.
     const archived = cap > 0 ? readArchiveState(this.ctx) : null;
+    // Open ones too, whether this process has left a mark there or not; all of them when DSH's list cannot be read.
+    const open = cap > 0 ? openSessions(this.ctx, this) : null;
     const capFromEnv = envCapSet(process.env);
     const rotation = cap > 0
       ? rotateShadow({
@@ -1191,8 +1187,8 @@ export default class StrataEngine extends BasicCompactionEngine {
         protectPaths,
         sessionKey: warnKey,
         cap,
-        keepSession: (key) => archived.ids.has(key),
-        keepEnded: !archived.known && (archived.reason === "unreadable" || !capFromEnv),
+        keepSession: (key) => archived.ids.has(key) || open.names.has(key),
+        keepEnded: !open.known || (!archived.known && (archived.reason === "unreadable" || !capFromEnv)),
         keepUnowned: !capFromEnv,
       })
       : { ok: true, deleted: 0, freed: 0, used: 0, cap: 0, oversize: false, overCap: false, failed: false };
