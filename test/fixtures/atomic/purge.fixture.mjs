@@ -14,7 +14,8 @@ import { syncBuiltinESMExports } from "node:module";
 import { basename, dirname, join } from "node:path";
 
 const [role, root, key, ...rest] = process.argv.slice(2);
-setTimeout(() => process.exit(3), 60_000).unref();
+// Longer than any test: a writer that ends early looks like a session that ended, and its archive may go.
+setTimeout(() => process.exit(3), 600_000).unref();
 process.on("disconnect", () => process.exit(0));
 const say = (message) => new Promise((resolve) => process.send(message, resolve));
 

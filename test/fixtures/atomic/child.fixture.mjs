@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 
 const [role, dir, key] = process.argv.slice(2);
 // Never outlive the test run.
-setTimeout(() => process.exit(3), 120_000).unref();
+setTimeout(() => process.exit(3), 600_000).unref();
 process.on("disconnect", () => process.exit(0));
 
 /** Loop in slices, so messages and the timers above still run. */
