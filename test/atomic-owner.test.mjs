@@ -142,8 +142,8 @@ const CLEANUPS = {
   // Next to no wait, looked at a minute later (Windows file times can run ahead
   // of Date.now()): only the owner rule stands between the file and the delete.
   "keep days": (w) => archiveUpkeep({ archiveDir: w.archiveRoot, archiveKeepDays: 1e-12, archiveMaxMB: 0 }, undefined, Date.now() + 60_000),
-  "purge ended": (w) => purge(w, "purge ended confirm"),
-  "purge ended archived": (w) => purge(w, "purge ended archived confirm"),
+  "purge ended": (w) => (purge(w, "purge ended"), purge(w, "purge ended confirm")),
+  "purge ended archived": (w) => (purge(w, "purge ended archived"), purge(w, "purge ended archived confirm")),
   "follow deleted": async (w) => {
     rmSync(join(w.log, ".."), { recursive: true, force: true });
     dueTimer(w);

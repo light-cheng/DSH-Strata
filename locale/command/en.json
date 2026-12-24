@@ -164,6 +164,7 @@
     "keptOld": "Kept {sessions} archive(s) left by an older Strata (0.5.5 or earlier): the process id it recorded may be wrong, so archives touched in the last 24 hours, or that a running DSH may still have open, are not deleted. If no DSH has them open, you can delete their folders in the archive folder yourself.",
     "warning": "/strata purge ended deletes the local archives of ended sessions: {sessions} session(s), {mb} MB (not this session, sessions open in this process, sessions another running DSH is writing, or sessions archived in DSH). This cannot be undone: if you reopen those sessions, their folds and cards can no longer be restored from the archive (DSH's session log still holds the original events).",
     "oldVersion": "Of the archives to delete, {sessions} came from version 0.5.5 or earlier, and Strata cannot tell whether an older DSH still has those sessions open. Close any DSH running the older version before you purge.",
+    "oldUnseen": "Kept {sessions} archive(s) from version 0.5.5 or earlier: you have not been shown them yet, or they changed since. Send {command} to see them, then confirm again.",
     "confirm": "To delete them, send: /strata purge ended confirm",
     "done": "Deleted the archives of {sessions} ended session(s): {files} files, {mb} MB.",
     "none": "No archives of ended sessions to delete.",
