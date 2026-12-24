@@ -445,3 +445,259 @@ test("two processes use Ab<i> and ab<i> for the first time at once: two folders 
   }
   assert.equal(plain.upper + plain.lower, rounds);
 });
+
+// ------------------------------------------------------------------ ids given by the caller
+// DSH takes any id from its callers (session/create of the desktop API, session/query of the SDK).
+
+/** A text as 0.5.5 writes it: the id without its spaces, and no more. */
+function oldText(dir, id, body, name = "cut-1-0123abcd.txt") {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, name), `# strata-session ${id.replace(/\s+/g, "")}\n${body}`);
+}
+const purge = (engine, key) => runCommand({ engine, settings: { archiveDir: "" }, dir: () => engine.archiveDir(key), state: () => ({ key }) }, fakeAgent(new FakeSession({ id: key })), "purge confirm", { language: "en" });
+
+test("an id that is another one's hashed folder name: two folders, and neither reads or purges the other's", async () => {
+  const w = world();
+  const [dotted, literal] = [`x.y${n}`, `xy${n}-${hash(`x.y${n}`)}`];
+  await w.engine(async (engine) => {
+    const first = engine.captureOne({ id: literal }, result("call-1", "the literal one's")).path;
+    const second = engine.captureOne({ id: dotted }, result("call-2", "the dotted one's")).path;
+    await settle();
+    assert.equal(dirname(first), w.dir(literal));
+    assert.notEqual(dirname(second), dirname(first));
+    const service = createArchiveService({ fallbackRoot: () => w.archiveRoot });
+    assert.equal((await service.get(dotted, "call-1")).status, "missing");
+    assert.equal((await service.get(dotted, "call-2")).text, "the dotted one's");
+    purge(engine, dotted);
+    assert.ok(existsSync(first));
+    assert.equal(existsSync(second), false);
+    assert.ok(new FolderNames([dotted]).has(basename(dirname(second))), "and cleanups know the name");
+  });
+});
+
+test("no name left for an id: nothing is written to another session's folder", async () => {
+  const w = world();
+  const id = `x.z${n}`;
+  const digest = createHash("sha256").update(id).digest("hex");
+  for (const length of [8, 16, 64]) {
+    mkdirSync(w.dir(`xz${n}-${digest.slice(0, length)}`));
+    writeFileSync(join(w.dir(`xz${n}-${digest.slice(0, length)}`), "source.json"), JSON.stringify({ v: 1, sessionId: "someone", root: w.sessions, pending: true }));
+  }
+  text(w.dir(`xz${n}`), "someone", "theirs");
+  await w.engine(async (engine) => {
+    assert.equal(engine.captureOne({ id }, result("call-1")).ok, false);
+    assert.throws(() => engine.ensureArchiveDir(id));
+  });
+  for (const name of readdirSync(w.archiveRoot)) assert.equal(readdirSync(w.dir(name)).some((file) => file.startsWith("raw-")), false);
+});
+
+test("a raw backup in a folder of two sessions is given only to the one whose log has the call", async () => {
+  const { w } = shared();
+  const service = createArchiveService({ fallbackRoot: () => w.archiveRoot });
+  for (const id of ["call-of-ab", rawName("call-of-ab").replace(".txt", "")]) {
+    assert.equal((await service.get("a.b", id)).status, "missing", id);
+    assert.equal(A.readArchiveText(sessionDir(w.archiveRoot, "a.b"), id).ok, false, id);
+  }
+});
+
+test("another session's files in a claimed folder are not read, listed or purged with it", async () => {
+  const w = world();
+  const [plain, dotted] = [`mix${n}`, `mi.x${n}`];
+  w.up(plain);
+  await w.engine(async (engine) => {
+    const mine = engine.captureOne({ id: plain }, result("call-mine")).path;
+    await settle();
+    const dir = dirname(mine);
+    assert.equal(dir, w.dir(plain));
+    oldText(dir, dotted, "theirs");
+    fold(dir, dotted, 1, "their fold");
+    raw(dir, "call-theirs", "their output");
+    writeFileSync(join(dir, "cards.json"), JSON.stringify({ "cut-1-0123abcd": { seqs: [1] } }));
+    const service = createArchiveService({ fallbackRoot: () => w.archiveRoot });
+    for (const id of ["cut-1-0123abcd", "f1", "call-theirs"]) assert.equal((await service.get(plain, id)).ok, false, id);
+    assert.equal((await service.get(plain, "call-mine")).ok, true);
+    assert.deepEqual(A.listDocuments(dir).map((doc) => doc.id), ["call-mine"]);
+    assert.equal(A.pointerOf(dir, "cut-1-0123abcd.txt").missing, true);
+    const { text: said } = purge(engine, plain);
+    assert.equal(existsSync(mine), false);
+    for (const file of ["cut-1-0123abcd.txt", "fold-f1.json", rawName("call-theirs"), `${rawName("call-theirs")}.meta.json`, "cards.json"]) assert.ok(existsSync(join(dir, file)), file);
+    assert.match(said, /5 files .*kept/i);
+  });
+});
+
+test("purge of an old folder that only has raw backups: those in the session's log go, the others stay", async () => {
+  const w = world();
+  const id = `rawonly${n}`;
+  raw(w.dir(id), "call-mine", "mine");
+  raw(w.dir(id), "call-theirs", "theirs");
+  await w.engine(async (engine) => {
+    const session = { id, snapshotEvents: () => [{ type: "tool/call", data: { callId: "call-mine", name: "bash", arguments: "{}" } }] };
+    engine.captureOne(session, result("call-new"));
+    await settle();
+    purge(engine, id);
+  });
+  assert.deepEqual(readdirSync(w.dir(id)).filter((name) => /^raw-.*\.txt$/.test(name)), [rawName("call-theirs")]);
+});
+
+test("an old text's first line does not prove whose it is when an id with spaces could have left it", async () => {
+  resetFollowState();
+  const w = world();
+  await recordSessionSource(w.ctx, w.stay, (mkdirSync(w.dir(w.stay)), w.dir(w.stay)));
+  w.up("ef");
+  oldText(w.dir("ef"), "e f", "the one with the space");
+  assert.equal((await recordSessionSource(w.ctx, "ef", w.dir("ef"))).reason, "unproven");
+  assert.equal(await w.gone("ef"), 0);
+  // An id DSH makes is no other's; and what this version writes says the id itself.
+  const uuid = "session-0190f7a2-6c1e-7d43-9f0e-2b7c5d1a8e44";
+  w.up(uuid);
+  oldText(w.dir(uuid), uuid, "own");
+  assert.equal((await recordSessionSource(w.ctx, uuid, w.dir(uuid))).reason, "recorded");
+  w.up("gh");
+  text(w.dir("gh"), "g h", "spaces");
+  assert.equal(sessionDir(w.archiveRoot, "gh"), w.dir(`gh-${hash("gh")}`));
+  assert.equal(sessionDir(w.archiveRoot, "g h"), w.dir("gh"));
+  assert.equal(A.readArchiveText(w.dir("gh"), "cut-1-0123abcd").text, "spaces");
+});
+
+test("a card list with cards of unknown origin keeps the archive from being followed", async () => {
+  resetFollowState();
+  const w = world();
+  await recordSessionSource(w.ctx, w.stay, (mkdirSync(w.dir(w.stay)), w.dir(w.stay)));
+  w.up("cards");
+  mkdirSync(w.dir("cards"));
+  writeFileSync(join(w.dir("cards"), "cards.json"), JSON.stringify({ "cut-1-0123abcd": { seqs: [1], toolCallIds: ["call-1"] } }));
+  const record = () => recordSessionSource(w.ctx, "cards", w.dir("cards"));
+  assert.equal((await record()).reason, "unproven");
+  w.load("cards", "call-1");
+  assert.equal((await record()).reason, "recorded");
+});
+
+test("a raw backup 0.5.5 adds to a followed folder keeps it, until the session's log has the call", async () => {
+  resetFollowState();
+  const w = world();
+  await recordSessionSource(w.ctx, w.stay, (mkdirSync(w.dir(w.stay)), w.dir(w.stay)));
+  w.up("late");
+  text(w.dir("late"), "late", "own");
+  const record = () => recordSessionSource(w.ctx, "late", w.dir("late"));
+  assert.equal((await record()).reason, "recorded");
+  await settle();
+  raw(w.dir("late"), "call-1", "whose?");
+  assert.equal(await w.gone("late"), 0);
+  assert.ok(existsSync(join(w.dir("late"), rawName("call-1"))));
+  w.up("late");
+  w.load("late", "call-1");
+  assert.equal((await record()).reason, "recorded");
+  w.unload("late");
+  assert.equal(await w.gone("late"), 1);
+});
+
+test("whose a folder without a source record is, is asked again when files are added", () => {
+  const w = world();
+  mkdirSync(w.dir("ab"));
+  assert.equal(sessionDir(w.archiveRoot, "ab"), w.dir("ab"));
+  oldText(w.dir("ab"), "a.b", "theirs");
+  assert.equal(sessionDir(w.archiveRoot, "ab"), w.dir(`ab-${hash("ab")}`));
+});
+
+test("while a session's hashed folder is aside, it does not go to the plain one", () => {
+  const w = world();
+  mkdirSync(w.dir("ab"));
+  const mine = `ab-${hash("ab")}`;
+  text(w.dir(`.purge-${process.pid}-${Date.now()}-0123abcd.${mine}`), "ab", "mine");
+  assert.equal(sessionDir(w.archiveRoot, "ab"), w.dir(mine));
+});
+
+test("ab while Ab's folder is aside: its own folder, and Ab's comes back whole", { skip: !IGNORES_CASE && "this disk tells case apart" }, () => {
+  const w = world();
+  const aside = w.dir(`.purge-${DEAD}-1-0123abcd.Ab`);
+  text(aside, "Ab", "Ab's");
+  assert.equal(sessionDir(w.archiveRoot, "ab"), w.dir(`ab-${hash("ab")}`));
+  A.recoverAside(w.archiveRoot);
+  assert.ok(existsSync(join(w.dir("Ab"), "cut-1-0123abcd.txt")));
+});
+
+test("a folder is put back under a name of its own when another session has taken its name", async () => {
+  const w = world();
+  for (const id of ["a.b", "ab"]) w.up(id);
+  const aside = w.dir(`.purge-${DEAD}-1-0123abcd.ab`);
+  text(aside, "a.b", "a.b's");
+  await recordSessionSource(w.ctx, "a.b", aside);
+  text(w.dir("ab"), "ab", "ab's", "cut-2-0123abcd.txt");
+  await recordSessionSource(w.ctx, "ab", w.dir("ab"));
+  A.recoverAside(w.archiveRoot);
+  assert.equal(existsSync(join(w.dir("ab"), "cut-1-0123abcd.txt")), false);
+  assert.equal(readSource(w.dir("ab")).sessionId, "ab");
+  assert.equal(A.readArchiveText(sessionDir(w.archiveRoot, "a.b"), "cut-1-0123abcd").text, "a.b's");
+});
+
+test("opening a session marks its folder, the older one it reads from, and one that is aside", async () => {
+  const w = world();
+  const [plain, dotted] = [`op${n}`, `o.p${n}`];
+  oldText(w.dir(plain), dotted, "pear", "cut-1-0123abcd.txt");
+  oldText(w.dir(plain), plain, "apple", "cut-2-0123abcd.txt");
+  const mine = `${plain}-${hash(plain)}`;
+  text(w.dir(`.purge-${process.pid}-${Date.now()}-0123abcd.${mine}`), plain, "new", "cut-3-0123abcd.txt");
+  await w.engine(async (engine) => {
+    engine.stateFor(fakeAgent(new FakeSession({ id: plain })));
+    for (const dir of [w.dir(plain), w.dir(mine)]) assert.ok(existsSync(join(dir, `owner.${process.pid}`)), dir);
+  });
+});
+
+test("the service looks in every root before it says a file is missing", async () => {
+  const w = world();
+  const other = world();
+  raw(w.dir("ab"), "call-1", "someone's");
+  text(sessionDir(other.archiveRoot, "a.b"), "a.b", "in the root of the settings");
+  const engine = { pinnedArchiveDir: (id) => sessionDir(w.archiveRoot, id) };
+  const service = createArchiveService({ layers: () => [{ engine }], fallbackRoot: () => other.archiveRoot });
+  assert.equal((await service.get("a.b", "cut-1-0123abcd")).text, "in the root of the settings");
+  assert.equal(service.exists("a.b", "cut-1-0123abcd").ok, true);
+});
+
+test("an archive root written with a trailing separator: a cut planned for a folder that was taken is not written there", async () => {
+  const w = world();
+  const id = `trail${n}`;
+  process.env.STRATA_SHADOW_DIR = `${w.archiveRoot}/`;
+  try {
+    const engine = new Engine(fakeContext({ services: { sessions: w.ctx.sessions, sessionPersistence: w.ctx.sessionPersistence } }), {});
+    const planned = join(engine.archiveDir(id), "cut-1-0123abcd.txt");
+    mkdirSync(w.dir(id));
+    writeFileSync(join(w.dir(id), "source.json"), JSON.stringify({ v: 1, sessionId: "someone", root: w.sessions, pending: true }));
+    assert.throws(() => engine.saveShadow([{ role: "user", content: "x" }], true, planned, id), /another session/);
+    assert.equal(existsSync(planned), false);
+  } finally {
+    delete process.env.STRATA_SHADOW_DIR;
+  }
+});
+
+test("a folder that changes hands while DSH is asked is looked at again before the next write", async () => {
+  const w = world();
+  const id = `hands${n}`;
+  w.up(id);
+  const stat = w.ctx.sessionPersistence.stat;
+  await w.engine(async (engine) => {
+    engine.ensureArchiveDir(w.stay);
+    let go;
+    const asked = new Promise((resolve) => { go = resolve; });
+    w.ctx.sessionPersistence.stat = async (key) => (await asked, stat(key));
+    engine.captureOne({ id }, result("call-1"));
+    writeFileSync(join(w.dir(id), "source.json"), JSON.stringify({ v: 1, sessionId: "someone", root: w.sessions, pending: true }));
+    go();
+    await settle();
+    assert.equal(engine.noteSessionSource(id, w.dir(id)), "other");
+  });
+});
+
+test("one id under two session folders: put back together they are never followed", async () => {
+  const w = world();
+  for (const [other, conflict] of [[{ root: join(w.sessions, "..", "elsewhere"), sessionDir: join(w.sessions, "..", "elsewhere", "p", "same") }, true], [{ sessionDir: join(w.sessions, "q", "same") }, true], [{}, false]]) {
+    const own = { v: 1, sessionId: "same", backend: "jsonl", root: w.sessions, sessionDir: join(w.sessions, "p", "same"), recordedAt: new Date().toISOString() };
+    const aside = w.dir(`.purge-${DEAD}-1-0123abcd.same`);
+    for (const dir of [aside, w.dir("same")]) mkdirSync(dir);
+    writeFileSync(join(aside, "source.json"), JSON.stringify({ ...own, ...other, dshHome: "/x" }));
+    writeFileSync(join(w.dir("same"), "source.json"), JSON.stringify(own));
+    A.recoverAside(w.archiveRoot);
+    assert.equal(readSource(w.dir("same")) === null, conflict);
+    rmSync(w.dir("same"), { recursive: true });
+  }
+});
