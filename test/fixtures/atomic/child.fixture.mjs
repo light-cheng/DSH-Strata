@@ -1,7 +1,7 @@
 // Writer processes for atomic-owner.test.mjs and atomic-index.test.mjs.
 // argv: role, session folder, session key. Sends "go" once it is writing.
 import "../../helpers/isolated-home.mjs";
-import { writeFileSync } from "node:fs";
+import { unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const [role, dir, key] = process.argv.slice(2);
@@ -38,4 +38,25 @@ if (role === "owner-engine") {
 } else if (role === "cards") {
   const { recordCard } = await import("../../../lib/archive.js");
   loop((i) => recordCard(dir, `cut-${1_700_000_000_000 + (i % 5)}-aaaaaaaa`, { seqs: [i], toolCallIds: [`call-${i}`] }));
+} else if (role === "cards-many") {
+  // A whole run of distinct cards, then report and exit (card-index-concurrent.test.mjs).
+  const { recordCard } = await import("../../../lib/archive.js");
+  const count = Number(process.argv[5] || 300);
+  process.send("go");
+  await new Promise((resolve) => process.once("message", resolve));
+  for (let i = 0; i < count; i += 1) recordCard(dir, `cut-${key}-${i}`, { seqs: [i], toolCallIds: [`call-${key}-${i}`] });
+  process.send("done", () => process.exit(0));
+} else if (role === "cards-last") {
+  // One card while another process holds the lock, then exit normally when told (card-index-concurrent.test.mjs).
+  const { recordCard } = await import("../../../lib/archive.js");
+  recordCard(dir, `cut-${key}-last`, { seqs: [1], toolCallIds: [] });
+  process.send("go");
+  process.once("message", () => process.exit(0));
+} else if (role === "cards-lock-hold") {
+  // Holds the card index lock as a live process would, until killed.
+  writeFileSync(join(dir, "cards.json.lock"), `${process.pid} held-by-test\n`, { flag: "wx", mode: 0o600 });
+  process.send("go");
+  setInterval(() => {}, 1_000);
+  // Told a number of ms: gives the lock up that much later, and stays alive.
+  process.on("message", (ms) => setTimeout(() => unlinkSync(join(dir, "cards.json.lock")), Number(ms)));
 }
