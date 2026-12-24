@@ -112,5 +112,8 @@ if (role === "owner-engine") {
   process.send("go");
   setInterval(() => {}, 1_000);
   // Told a number of ms: gives the lock up that much later, and stays alive.
-  process.on("message", (ms) => setTimeout(() => unlinkSync(join(dir, "cards.json.lock")), Number(ms)));
+  process.on("message", (ms) => setTimeout(() => {
+    unlinkSync(join(dir, "cards.json.lock"));
+    process.send("free");
+  }, Number(ms)));
 }
