@@ -295,7 +295,10 @@ test("high overhead (~40% of the window): target counts only the foldable part, 
   const layout = layer.layout(session);
   assert.equal(layout.fixedTokens, overhead);
   assert.match(layer.status(agent), new RegExp(`Fixed overhead .*: ~[\\d.]+K \\(40%\\)`));
-  const target = overhead + 0.3 * (window - overhead);
+  // 30% of the room after the overhead is 58% of the window, above the 50% fold line, so the
+  // target is kept the minimum benefit under the line (effectiveTarget): still only the foldable part counts.
+  const { minBenefitFor } = await import("../lib/settings.js");
+  const target = Math.min(overhead + 0.3 * (window - overhead), 0.5 * window - minBenefitFor(layer.settings, window));
   const need = layout.totalTokens - target;
   const ids = layer.autoFold(agent);
   assert.ok(ids.length >= 1, "due at 65%");
@@ -303,13 +306,14 @@ test("high overhead (~40% of the window): target counts only the foldable part, 
   assert.ok(reclaim >= need, `reaches the target (${reclaim} >= ${need})`);
   // The old rule (30% of the whole window) would have needed far more.
   const oldNeed = layout.totalTokens - 0.3 * window;
-  assert.ok(need < oldNeed / 3, `new need ${need} vs old ${oldNeed}`);
+  // (Under a third with the target at 58%; with it kept under the fold line, under half.)
+  assert.ok(need < oldNeed / 2, `new need ${need} vs old ${oldNeed}`);
   // Round-sized pieces: only the oldest rounds fold, and the total stops within half a round of the target.
   const pieces = layer.state(agent).pending;
   assert.ok(ids.length < layout.rows.filter((row) => row.foldable && row.toolCalls > 0).length, "not every round");
   const largest = Math.max(...pieces.map((fold) => fold.tokens));
-  // The target (58%) sits above the 50% line here, so the half-round stop yields (stopping would leave the
-  // session above the line); the overshoot is still under one round.
+  // The target sits just under the 50% line here, so the half-round stop may yield (stopping short would
+  // leave the session above the line); the overshoot is still under one round.
   assert.ok(reclaim - need <= largest, `overshoot ${reclaim - need} within one round (${largest})`);
   const landed = await layer.flush(agent);
   assert.deepEqual(landed.landed.sort(), [...ids].sort());
