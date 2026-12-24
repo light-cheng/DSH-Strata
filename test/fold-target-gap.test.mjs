@@ -166,3 +166,20 @@ test("the edge (quality 200K, 44K fixed, new target 45K): a target the protected
   const reclaim = layer.state(agent).pending.reduce((sum, fold) => sum + (fold.tokens - fold.foldTokens), 0);
   assert.ok(reclaim >= S.minBenefitFor(layer.settings, 200 * K), `reclaims ~${reclaim}`);
 });
+
+test("the token cap (#36) on a 1M window: status and /strata detail show the target kept under the capped fold line", () => {
+  const settings = capped(cost, 64 * K);
+  const route = { window: 1000 * K, maxTokens: 64 * K };
+  // Capped line 64K, minimum benefit 10K: the cap's own target (45K + 0.6 × 19K = 56.4K) is lowered to 54K.
+  assert.equal(S.foldTarget(settings, 1000 * K, 45 * K), 56_400);
+  assert.equal(S.effectiveTarget(settings, route, 45 * K), 54 * K);
+  const { layer, agent, session: s } = session({ settings, fixed: 45 * K, total: 62 * K, window: 1000 * K });
+  const fixed = layer.layout(s).fixedTokens;
+  const expected = S.effectiveTarget(layer.settings, { window: 1000 * K, ...layer.routeOf(agent) }, fixed);
+  assert.ok(expected < S.foldTarget(layer.settings, 1000 * K, fixed), `lowered: ${expected} (fixed ${fixed})`);
+  const shown = `${(expected / 1000).toFixed(1)}K`;
+  assert.match(layer.status(agent), new RegExp(`target ~${shown.replace(".", "\\.")}`));
+  assert.match(layer.status(agent), /lowered to stay the minimum benefit under the fold line/);
+  assert.match(detailText(layer, agent, translator("en")), new RegExp(shown.replace(".", "\\.")));
+  assert.doesNotMatch(detailText(layer, agent, translator("en")), new RegExp(`${(S.foldTarget(layer.settings, 1000 * K, fixed) / 1000).toFixed(1).replace(".", "\\.")}K`));
+});
