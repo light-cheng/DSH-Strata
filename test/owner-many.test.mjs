@@ -4,7 +4,8 @@ import "./helpers/isolated-home.mjs";
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { syncBuiltinESMExports } from "node:module";
+import os, { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -17,6 +18,10 @@ after(() => {
   for (const child of children) child.kill("SIGKILL");
   rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
+
+// The computer was started an hour ago; a sandbox may not let us ask.
+os.uptime = () => 3600;
+syncBuiltinESMExports();
 
 const { archiveUpkeep } = await import("../gate.js");
 const { archiveTotals, listSessionArchives, recoverAside, sweepArchiveTemps } = await import("../lib/archive.js");

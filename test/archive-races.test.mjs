@@ -4,9 +4,9 @@
 // exact step, so these fail every time or never.
 import "./helpers/isolated-home.mjs";
 import assert from "node:assert/strict";
-import fs, { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync, writeSync } from "node:fs";
+import fs, { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, writeSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { tmpdir } from "node:os";
+import os, { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
@@ -17,6 +17,9 @@ const A = await import("../lib/archive.js");
 const { claimOwner, leftByOldVersion, ownerState } = await import("../lib/owner.js");
 const { captureToolResult, rawName } = await import("../raw.js");
 
+// The computer was started an hour ago; a sandbox may not let us ask.
+os.uptime = () => 3600;
+syncBuiltinESMExports();
 const DEAD = 999_999_999;
 const HOUR = 3_600_000;
 let n = 0;
@@ -312,6 +315,77 @@ test("what is kept of an older owner is left out of the totals, and removed once
   utimesSync(join(dir, kept[0]), 1, 1);
   A.sweepArchiveTemps(root);
   assert.deepEqual(readdirSync(dir).sort(), ["owner", `owner.${process.pid}`]);
+});
+
+const oldOnes = (dir) => readdirSync(dir).filter((name) => name.startsWith("owner.old-")).map((name) => join(dir, name));
+
+test("0.5.5 and this version take turns 500 times: the older owners kept do not pile up", () => {
+  const { dir } = world();
+  const owner = join(dir, "owner");
+  const texts = [String(DEAD), String(DEAD - 1), ""];
+  for (let i = 0; i < 500; i += 1) {
+    writeFileSync(owner, texts[i % 3]);
+    claimOwner(dir);
+  }
+  // Empty ones of the last minute stay: 0.5.5 may be writing into one.
+  assert.deepEqual(oldOnes(dir).map((file) => readFileSync(file, "utf8")).filter(Boolean).sort(), [String(DEAD - 1), String(DEAD)]);
+  for (const file of oldOnes(dir)) if (!readFileSync(file, "utf8")) utimesSync(file, new Date(), new Date(Date.now() - 120_000));
+  writeFileSync(owner, "");
+  claimOwner(dir);
+  assert.equal(oldOnes(dir).length, 3);
+  comeAndGone(dir);
+  assert.equal(ownerState(dir), "uncertain");
+  assert.equal(leftByOldVersion(dir), true);
+});
+
+test("of older owners that say the same the latest stays, and so the archive stays as long", () => {
+  const { dir } = world();
+  writeFileSync(join(dir, "owner"), String(DEAD));
+  claimOwner(dir);
+  const [first] = oldOnes(dir);
+  utimesSync(first, 1, 1);
+  writeFileSync(join(dir, "owner"), String(DEAD));
+  claimOwner(dir);
+  assert.equal(oldOnes(dir).length, 1);
+  assert.ok(statSync(oldOnes(dir)[0]).mtimeMs > 1000);
+  // A clock put back: the one kept has the later time.
+  const later = new Date(Date.now() + 3_600_000);
+  const [kept] = oldOnes(dir);
+  utimesSync(kept, later, later);
+  for (let i = 0; i < 5; i += 1) {
+    writeFileSync(join(dir, "owner"), String(DEAD));
+    claimOwner(dir);
+  }
+  assert.ok(oldOnes(dir).includes(kept));
+  assert.equal(oldOnes(dir).length, 2);
+});
+
+test("0.5.5 is writing its pid into an owner that was put aside, others come and go meanwhile: it is not lost", () => {
+  const { dir } = world();
+  const fd = openSync(join(dir, "owner"), "w");
+  claimOwner(dir);
+  for (let i = 0; i < 5; i += 1) {
+    writeFileSync(join(dir, "owner"), "");
+    claimOwner(dir);
+  }
+  writeSync(fd, String(process.ppid));
+  closeSync(fd);
+  comeAndGone(dir);
+  assert.equal(ownerState(dir), "elsewhere");
+});
+
+test("written in place each time: one record of it", () => {
+  const { dir } = world();
+  withFs({ renameSync: (real) => (from, to) => {
+    if (to === join(dir, "owner")) throw refused("EPERM");
+    return real(from, to);
+  } }, () => {
+    for (let i = 0; i < 4; i += 1) {
+      writeFileSync(join(dir, "owner"), String(DEAD));
+      claimOwner(dir);
+    }
+  });
+  assert.deepEqual(oldOnes(dir).map((file) => readFileSync(file, "utf8")).sort(), [String(process.pid), String(DEAD)].sort());
 });
 
 // ------------------------------------------------------------------ folders taken aside
