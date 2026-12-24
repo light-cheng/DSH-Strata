@@ -115,7 +115,7 @@ test("no record is ever written in place while it can be replaced", async () => 
       return real(path, ...rest);
     },
     linkSync: (real) => (from, to) => {
-      created.push(basename(to));
+      if (!String(to).endsWith(".lock")) created.push(basename(to));
       return real(from, to);
     },
     renameSync: (real) => (from, to) => {
