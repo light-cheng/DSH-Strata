@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 
 const { claimSourceFolder, recordSessionSource, followDeletedSessions, followNotice, formatDay, massBlocked, onRootConfirmed, readSource, SOURCE_FILE, MISSING_FILE, STATE_FILE, RECHECK_MS, MASS_WAIT_MS, resetFollowState } = await import("../lib/follow.js");
+const { shadowFileBody } = await import("../shadow.js");
 const { ownerState, purgeSessions } = await import("../lib/archive.js");
 
 const base = mkdtempSync(join(tmpdir(), "strata-follow-"));
@@ -94,7 +95,7 @@ function world({ backend = "jsonl" } = {}) {
       const archive = join(archiveRoot, key);
       mkdirSync(archive, { recursive: true });
       writeFileSync(join(archive, "fold-f1.json"), JSON.stringify({ session: id }));
-      writeFileSync(join(archive, "cut-1-0123abcd.txt"), `# strata-session ${id.replace(/\s+/g, "")}\ntext`);
+      writeFileSync(join(archive, "cut-1-0123abcd.txt"), shadowFileBody(id, "text"));
       writeFileSync(join(archive, "owner"), `${owner}\n`);
       return { id, key, log, archive, sessionDir: join(log, "..") };
     },

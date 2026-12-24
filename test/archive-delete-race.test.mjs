@@ -249,14 +249,15 @@ test("merging back: same-named files keep both sides", () => {
   assert.deepEqual(notes, ["the user's, new", "the user's, old"]);
 });
 
-test("merging back a folder of another session (same folder name) is never followed again", () => {
+test("a folder whose name another session has taken is not merged into that one's", () => {
   const w = world();
   writeFileSync(join(w.dir, "source.json"), JSON.stringify({ v: 1, sessionId: "a" }));
   fs.renameSync(w.dir, join(w.root, `.purge-${DEAD}-${Date.now()}-0123abcd.${KEY}`));
   mkdirSync(w.dir);
   writeFileSync(join(w.dir, "source.json"), JSON.stringify({ v: 1, sessionId: "b" }));
   assert.equal(A.recoverAside(w.root), 1);
-  assert.equal(JSON.parse(readFileSync(join(w.dir, "source.json"), "utf8")).conflict, true);
+  assert.deepEqual(readdirSync(w.dir), ["source.json"]);
+  assert.equal(JSON.parse(readFileSync(join(w.root, "a", "source.json"), "utf8")).sessionId, "a", "it goes where that session is looked for");
 });
 
 test("fold numbers count a folder that is aside", () => {

@@ -23,7 +23,7 @@ const { createArchiveService } = await import("../lib/archive-service.js");
 const { archiveUpkeep } = await import("../gate.js");
 const { runCommand } = await import("../lib/command.js");
 const { followDeletedSessions, readSource, recordSessionSource, resetFollowState } = await import("../lib/follow.js");
-const { FolderNames } = await import("../lib/folder.js");
+const { FolderNames, knowSession } = await import("../lib/folder.js");
 const { readArchiveState } = await import("../lib/retention.js");
 
 const HOUR = 3_600_000;
@@ -119,7 +119,7 @@ test("an id that loses characters: a hashed name, but for an old folder that is 
   assert.equal(sessionDir(w.archiveRoot, "ab"), w.dir(`ab-${hash("ab")}`));
   fold(w.dir("cd"), "c d", 1, "spaces are in a fold's record");
   assert.equal(sessionDir(w.archiveRoot, "c d"), w.dir("cd"));
-  text(w.dir("ef"), "e f", "not in a text's first line");
+  oldText(w.dir("ef"), "e f", "not in the first line of a 0.5.5 text");
   assert.equal(sessionDir(w.archiveRoot, "e f"), w.dir(`ef-${hash("e f")}`));
   assert.equal(A.readArchiveText(sessionDir(w.archiveRoot, "e f"), "cut-1-0123abcd").ok, true, "but it can be read");
 });
@@ -245,6 +245,13 @@ test("an unproven archive can still be purged by hand", async () => {
 
 // ------------------------------------------------------------------ reading
 
+/** The engine has the session open, with these tool calls in its log. */
+const opened = new Map();
+function inUse(id, ...calls) {
+  opened.set(id, { snapshotEvents: () => calls.map((callId) => ({ type: "tool/call", data: { callId, name: "bash", arguments: "{}" } })) });
+  knowSession(id, opened.get(id));
+}
+
 /** `a.b` and `ab` both wrote to `ab` under 0.5.5; each now has what it saves in its own folder. */
 function shared() {
   const w = world();
@@ -261,6 +268,8 @@ function shared() {
 
 test("recall: a session's new folder and its files in the old one, never the other's", () => {
   const { dir } = shared();
+  assert.equal(A.readArchiveText(dir, "call-of-ab").ok, false, "a raw backup of 0.5.5 does not say whose it is");
+  inUse("ab", "call-of-ab");
   assert.equal(A.readArchiveText(dir, "cut-3-0123abcd").text, "apple of ab, new");
   assert.equal(A.readArchiveText(dir, "cut-2-0123abcd").text, "apple of ab");
   assert.equal(A.readArchiveText(dir, "call-of-ab").text, "apple output");
@@ -278,18 +287,23 @@ test("the card list: the same", () => {
   assert.deepEqual(Object.keys(A.readCardIndex(dir)), ["cut-2-0123abcd"]);
 });
 
-test("a raw backup that may be a.b's is still found by its call after ab took the old folder", async () => {
+test("a raw backup of a.b's is found by its call after ab took the old folder, once DSH has a.b loaded", async () => {
   const w = world();
   raw(w.dir("ab"), "call-of-a.b", "a.b's output");
   await recordSessionSource(w.ctx, "ab", (w.up("ab"), w.dir("ab")));
   const dir = sessionDir(w.archiveRoot, "a.b");
   assert.notEqual(dir, w.dir("ab"));
+  inUse("a.b", "another call");
+  assert.equal(A.readArchiveText(dir, "call-of-a.b").ok, false);
+  assert.deepEqual(A.listDocuments(dir), []);
+  inUse("a.b", "call-of-a.b");
   assert.equal(A.readArchiveText(dir, "call-of-a.b").text, "a.b's output");
-  assert.deepEqual(A.listDocuments(dir), [], "not listed: it cannot be told whose it is");
+  assert.deepEqual(A.listDocuments(dir).map((doc) => doc.id), ["call-of-a.b"]);
 });
 
 test("search: the same", () => {
   const { dir } = shared();
+  inUse("ab");
   assert.deepEqual(A.listDocuments(dir).map((doc) => doc.id).sort(), ["cut-2-0123abcd", "cut-3-0123abcd", "f2"]);
   assert.deepEqual(A.listFolds(dir).map((record) => record.id), ["f2"]);
 });
@@ -313,6 +327,7 @@ test("strata://archive links and the archive service: the same", async () => {
 test("the service finds what is only in the old folder, before the session has a new one", async () => {
   const w = world();
   raw(w.dir("ab"), "call-1", "output");
+  inUse("a.b", "call-1");
   const service = createArchiveService({ fallbackRoot: () => w.archiveRoot });
   assert.equal((await service.get("a.b", "call-1")).text, "output");
   assert.equal(existsSync(sessionDir(w.archiveRoot, "a.b")), false, "reading makes no folder");
@@ -493,6 +508,7 @@ test("no name left for an id: nothing is written to another session's folder", a
 
 test("a raw backup in a folder of two sessions is given only to the one whose log has the call", async () => {
   const { w } = shared();
+  inUse("a.b", "a call of its own");
   const service = createArchiveService({ fallbackRoot: () => w.archiveRoot });
   for (const id of ["call-of-ab", rawName("call-of-ab").replace(".txt", "")]) {
     assert.equal((await service.get("a.b", id)).status, "missing", id);
@@ -521,7 +537,7 @@ test("another session's files in a claimed folder are not read, listed or purged
     const { text: said } = purge(engine, plain);
     assert.equal(existsSync(mine), false);
     for (const file of ["cut-1-0123abcd.txt", "fold-f1.json", rawName("call-theirs"), `${rawName("call-theirs")}.meta.json`, "cards.json"]) assert.ok(existsSync(join(dir, file)), file);
-    assert.match(said, /5 files .*kept/i);
+    assert.match(said, /kept 5 files/i);
   });
 });
 

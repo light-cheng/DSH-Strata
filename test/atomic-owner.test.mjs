@@ -26,7 +26,7 @@ after(async () => {
 });
 
 const { default: Engine } = await import("../index.js");
-const { rotateShadow } = await import("../shadow.js");
+const { rotateShadow, shadowFileBody } = await import("../shadow.js");
 const { ownerState } = await import("../lib/archive.js");
 const { archiveUpkeep } = await import("../gate.js");
 const { runCommand } = await import("../lib/command.js");
@@ -106,7 +106,7 @@ async function world(owner, { ownerAge = 0, fileAge = 0, fresh = [] } = {}) {
   mkdirSync(join(sessionsRoot, "other"), { recursive: true });
   writeFileSync(log, "{}\n");
   const cut = join(archive, CUT);
-  writeFileSync(cut, `# strata-session sess-x\n${"original text ".repeat(100)}`);
+  writeFileSync(cut, shadowFileBody("sess-x", "original text ".repeat(100)));
   const ctx = fakeContext({
     services: {
       workspaceRegistry: { archivedSessionIds: [] },
@@ -354,7 +354,7 @@ test("purge ended says before the confirm how many archives 0.5.5 left", async (
   const add = (w, key, owner, age) => {
     const dir = join(w.archiveRoot, key);
     mkdirSync(dir);
-    for (const [name, text] of [["owner", String(owner)], [CUT, `# strata-session ${key}\n`]]) {
+    for (const [name, text] of [["owner", String(owner)], [CUT, shadowFileBody(key, "")]]) {
       writeFileSync(join(dir, name), text);
       utimesSync(join(dir, name), (w.now - age) / 1000, (w.now - age) / 1000);
     }

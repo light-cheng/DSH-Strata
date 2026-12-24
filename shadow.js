@@ -1,7 +1,7 @@
 import { readdirSync, statSync, unlinkSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { deleteFiles } from "./lib/aside.js";
-import { isFolderOf, readSessionMark, sanitizeSessionKey, sessionDir } from "./lib/folder.js";
+import { isFolderOf, readSessionMark, sanitizeSessionKey, sessionDir, sessionMark } from "./lib/folder.js";
 import { ROTATION_FILE } from "./lib/names.js";
 import { ownerState, pidAlive } from "./lib/owner.js";
 
@@ -17,8 +17,7 @@ export function isPluginShadowName(name) {
 export { sanitizeSessionKey, sessionDir };
 
 export function shadowFileBody(sessionKey, body) {
-  const key = String(sessionKey || "default").replace(/\s+/g, "");
-  return `# strata-session ${key}\n${body || ""}`;
+  return `${sessionMark(sessionKey)}${body || ""}`;
 }
 
 /**

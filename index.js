@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { BasicCompactionEngine } from "@deepseek-ai/dsh-compaction-basic";
 import { CompactionId, compactCheckpointSource, toolPairingBalancedAfter, toolPairingBalancedBefore } from "@deepseek-ai/dsh-compaction";
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
@@ -17,6 +17,8 @@ import { isCancellation, markBusy, recordActivityError, recordActivityRejection,
 import { estimateFold, isRejection, kTokens, landingGate, StrataRejection } from "./lib/economics.js";
 import { openSessions } from "./lib/open-sessions.js";
 import { archiveRootFor, cardIndexFromLog, recordCard, recoverAside, slashPath } from "./lib/archive.js";
+import { foldersOf } from "./lib/aside.js";
+import { idsInLog, knowSession, olderFolder } from "./lib/folder.js";
 import { claimOwner, intoFolder } from "./lib/owner.js";
 import { readSettings } from "./lib/settings.js";
 import { readArchiveState } from "./lib/retention.js";
@@ -475,17 +477,19 @@ export default class StrataEngine extends BasicCompactionEngine {
   /**
    * The session's folder, made, claimed (noteSessionSource) and in use. When
    * another session with the same folder name claimed it first, this one's
-   * folder is looked for again (lib/folder.js).
+   * folder is looked for again (lib/folder.js). Throws when it finds none.
    */
   openFolder(key, options) {
     let dir = this.archiveDir(key);
     for (let attempt = 0; attempt < 3; attempt += 1) {
       intoFolder(dir, () => {}, () => {});
-      if (this.noteSessionSource(key, dir, options) !== "other") break;
+      if (this.noteSessionSource(key, dir, options) !== "other") {
+        intoFolder(dir, () => {});
+        return dir;
+      }
       dir = this.archiveDir(key);
     }
-    intoFolder(dir, () => {});
-    return dir;
+    throw new Error("strata: every folder name for this session is another session's");
   }
 
   stateFor(agent) {
@@ -511,8 +515,12 @@ export default class StrataEngine extends BasicCompactionEngine {
     // In use from now on, not only from the first write: cleanups of other processes go by `owner`.
     if (key !== DEFAULT_KEY) {
       try {
+        knowSession(key, agent.session);
         const dir = this.archiveDir(key);
-        if (existsSync(dir)) claimOwner(dir);
+        // Also one a cleanup has aside: made anew, so that the cleanup stops and puts it back.
+        if (foldersOf(dir).length) intoFolder(dir, () => {});
+        const older = olderFolder(dir);
+        if (older) intoFolder(older.plain, () => {});
       } catch {}
     }
     if (this.sessionState.size > MAX_TRACKED_SESSIONS) {
@@ -1011,6 +1019,7 @@ export default class StrataEngine extends BasicCompactionEngine {
         turn: event.data?.turn,
         name: call?.name || "",
         pathLabel: readResultLabel(call?.name, call?.filePath, event.data?.turn),
+        session: key,
       });
       this.rawSeen.set(mapKey, record);
       this.noteSessionSource(key, dir, options);
@@ -1082,6 +1091,7 @@ export default class StrataEngine extends BasicCompactionEngine {
       turn: event.data?.turn,
       name: call?.name || "",
       pathLabel: readResultLabel(call?.name, call?.filePath, event.data?.turn),
+      session: key,
     });
     if (!verifiedRaw(record).ok) return false;
     this.rawSeen.set(this.rawKey(session, toolCallId), record);
@@ -1161,7 +1171,7 @@ export default class StrataEngine extends BasicCompactionEngine {
     tightenShadow(shadow);
     const dir = this.openFolder(warnKey);
     const file = shadowFilePath(shadowFile, warnKey);
-    if (!shadowFile || dirname(file) === dir || dirname(dirname(file)) !== shadow) {
+    if (!shadowFile || dirname(file) === dir || resolve(dirname(dirname(file))) !== resolve(shadow)) {
       // As planned.
     } else if (required) throw new Error("strata: another session took the archive folder; the span is cut on the next try");
     else return;
@@ -1227,7 +1237,8 @@ export default class StrataEngine extends BasicCompactionEngine {
     try {
       if (!key || key === DEFAULT_KEY || !dir) return "ok";
       const slot = `${key}\0${dir}`;
-      const calls = () => (session?.snapshotEvents ? indexToolCalls(session.snapshotEvents()) : callsOf(this.ctx, key));
+      const calls = () => idsInLog(session) ?? callsOf(this.ctx, key);
+      knowSession(key, session);
       this.sourceSlots ??= new Map();
       let entry = this.sourceSlots.get(slot);
       const print = folderPrint(dir);
@@ -1252,6 +1263,11 @@ export default class StrataEngine extends BasicCompactionEngine {
         if (this.sourceSlots.get(slot) === entry) entry.print = folderPrint(dir);
       };
       recordSessionSource(this.ctx, key, dir, { calls }).then((out) => {
+        if (out.reason === "other") {
+          // It changed hands meanwhile: the next write claims, or looks for another.
+          if (this.sourceSlots.get(slot) === entry) this.sourceSlots.delete(slot);
+          return;
+        }
         if (out.reason === "conflict") entry.claim = "conflict";
         // Old files that cannot be told to be this session's: asked again now and then.
         entry.unproven = out.reason === "unproven";

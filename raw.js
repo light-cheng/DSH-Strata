@@ -81,8 +81,8 @@ export function rawExcerptText(surface, record) {
   return { text: surfaceText, raw: undefined };
 }
 
-/** `claim` puts this process's pid in the folder, before the write and again whenever the folder had to be made anew (lib/owner.js intoFolder). */
-export function captureToolResult({ dir, toolCallId, text, turn, name, pathLabel, claim = () => {} }) {
+/** `session` is the id the backup is kept for (lib/folder.js). `claim` puts this process's pid in the folder, before the write and again whenever the folder had to be made anew (lib/owner.js intoFolder). */
+export function captureToolResult({ dir, toolCallId, text, turn, name, pathLabel, session, claim = () => {} }) {
   if (!toolCallId) return { ok: false, reason: "missing-id", toolCallId: "" };
   const body = String(text ?? "");
   const file = join(dir, rawName(toolCallId));
@@ -103,6 +103,7 @@ export function captureToolResult({ dir, toolCallId, text, turn, name, pathLabel
           turn: turn ?? null,
           name: name || "",
           label: pathLabel || "",
+          session,
         }), { mode: 0o600 });
       } catch (error) {
         // The folder went (ENOENT): the backup is in the one that was moved, and what is here by now is another writer's.
@@ -164,7 +165,7 @@ export function rawMeta(previous, toolCallId, bytes) {
  * broken) with `text`, the tool result as it still stands in context. Text
  * that was already pruned is not an original and is refused.
  */
-export function repairToolResult({ dir, toolCallId, text, turn, name, pathLabel, claim = () => {} }) {
+export function repairToolResult({ dir, toolCallId, text, turn, name, pathLabel, session, claim = () => {} }) {
   if (!toolCallId) return { ok: false, reason: "missing-id", toolCallId: "" };
   const body = String(text ?? "");
   if (body.includes(PRUNE_MARKER)) return { ok: false, reason: "already-pruned", toolCallId };
@@ -173,7 +174,7 @@ export function repairToolResult({ dir, toolCallId, text, turn, name, pathLabel,
   if (existing?.ok) return existing;
   try {
     const bytes = Buffer.from(body, "utf8");
-    const meta = { ...rawMeta(null, toolCallId, bytes), turn: turn ?? null, name: name || "", label: pathLabel || "" };
+    const meta = { ...rawMeta(null, toolCallId, bytes), turn: turn ?? null, name: name || "", label: pathLabel || "", session };
     intoFolder(dir, () => {
       writeFileAtomic(file, bytes);
       writeFileAtomic(`${file}.meta.json`, JSON.stringify(meta));

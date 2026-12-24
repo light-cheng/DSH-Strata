@@ -86,6 +86,7 @@ test("strataArchive v1: exists/get available, redaction, truncation, no paths or
     text: `Running in /Users/alice/work/repo\n/var/folders/xx/yy/tmp.log\npassword="hunter222"\n${"x".repeat(400)}`,
     name: "shell",
     pathLabel: "npm test",
+    session: sid,
   });
   assert.equal(raw.ok, true);
   const rawStem = rawName("call:tool:1").replace(/\.txt$/, "");

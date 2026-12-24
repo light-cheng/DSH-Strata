@@ -7,6 +7,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { after, test } from "node:test";
+import { shadowFileBody } from "../shadow.js";
 import { createWhole } from "../lib/atomic.js";
 import { claimSourceFolder, followDeletedSessions, readSource, recordSessionSource, resetFollowState } from "../lib/follow.js";
 
@@ -17,7 +18,7 @@ const HOUR = 3_600_000;
 const T0 = Date.UTC(2026, 11, 1);
 const RECORD = /^(?:source\.json|missing\.json|\.follow-state\.json)$/;
 const failure = (code) => Object.assign(new Error(code), { code });
-const original = (id) => `# strata-session ${id}\noriginal`;
+const original = (id) => shadowFileBody(id, "original");
 let n = 0;
 
 function world() {
@@ -140,7 +141,7 @@ test("replace refused: claims, conflicts, look numbers, timers and cancellations
     w.down("gone");
     await w.look(T0);
   });
-  assert.deepEqual(w.json("new", "source.json"), { v: 1, sessionId: "new", root: w.root, pending: true });
+  assert.deepEqual(w.json("new", "source.json"), { v: 1, sessionId: "new", root: w.root, pending: true, recordedAt: w.json("new", "source.json").recordedAt });
   const timer = w.json("gone", "missing.json");
   w.up("gone");
   await withFs({ ...refuseRename, ...heldTimer }, () => w.look(T0 + HOUR));
@@ -152,7 +153,7 @@ test("replace refused for the full source: the claim stays, is not followed, and
   const w = world();
   const out = await withFs(refuseRename, () => w.add("sess"));
   assert.equal(out.written, false);
-  assert.deepEqual(w.json("sess", "source.json"), { v: 1, sessionId: "sess", root: w.root, pending: true });
+  assert.deepEqual(w.json("sess", "source.json"), { v: 1, sessionId: "sess", root: w.root, pending: true, recordedAt: w.json("sess", "source.json").recordedAt });
   assert.equal(readSource(w.dir("sess")), null);
   assert.deepEqual(temps(w), []);
   assert.equal((await recordSessionSource(w.ctx, "sess", w.dir("sess"))).written, true);
@@ -238,7 +239,7 @@ test("temp files and an index backup are not content for the 20% threshold", asy
 
 for (const [name, change] of Object.entries({
   "the session file is back": (w) => w.up("gone"),
-  "the session was written to by a process that has exited": (w, aside) => writeFileSync(join(aside, "cut-2-0123abcd.txt"), "new"),
+  "the session was written to by a process that has exited": (w, aside) => writeFileSync(join(aside, "cut-2-0123abcd.txt"), original("gone")),
   "another process recorded a cancellation": (w) => {
     const state = w.json(".follow-state.json");
     state.folders.gone = { ...state.folders.gone, cancel: state.seq };
@@ -588,8 +589,8 @@ test("a mass disappearance stays on 7 days until the session is back", async (t)
 test("written to since the timer started, by a process that cancels nothing (0.5.5): the wait starts over", async () => {
   const w = await almostDue();
   const later = Date.now() / 1000 + 5;
-  writeFileSync(join(w.dir("gone"), "raw-0123456789abcdef.txt"), "new output");
-  fs.utimesSync(join(w.dir("gone"), "raw-0123456789abcdef.txt"), later, later);
+  writeFileSync(join(w.dir("gone"), "cut-2-0123abcd.txt"), original("gone"));
+  fs.utimesSync(join(w.dir("gone"), "cut-2-0123abcd.txt"), later, later);
   await wholeNewWait(w, { days: 1 });
 });
 

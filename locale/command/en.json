@@ -15,7 +15,8 @@
   "purge": {
     "warning": "/strata purge deletes ALL local archive files of THIS session. It cannot be undone: folds and cards already in the conversation stay, but their originals can no longer be restored from the archive (the DSH session log still has the original events).",
     "confirm": "To delete them, send: /strata purge confirm",
-    "done": "Deleted {files} archive files ({mb} MB) for this session. Folds and cards already in the conversation stay; their originals can no longer be restored from the archive (the DSH session log still has the original events)."
+    "done": "Deleted {files} archive files ({mb} MB) for this session. Folds and cards already in the conversation stay; their originals can no longer be restored from the archive (the DSH session log still has the original events).",
+    "keptOthers": "Kept {files} files here that are another session's, or that cannot be told to be this session's."
   },
   "searchUsage": "Usage: /strata search <words>",
   "unknown": "Unknown subcommand \"{verb}\".",
