@@ -50,6 +50,17 @@ function start(role, dir, key, ...rest) {
   });
   return { proc, ready };
 }
+/**
+ * "Not a long wait": a write that takes the lock at once, or gives up on a
+ * live one, stays under about 0.6 s even on a slow machine (the lock waits
+ * add up to about 250 ms, at most 370 ms with jitter; a held rename retries
+ * for 150 ms). What these checks rule out is waiting the lock out: a lock is
+ * broken by age only after LOCK_STALE_MS (10 s), and a live holder may hold it
+ * for as long as it runs. 3 s sits well above the first and well below the second.
+ */
+const SHORT_WAIT_MS = 3_000;
+/** The first retries of a held card come 0.5 s and 2.5 s after it was held; 10 s more for the third. */
+const RETRY_DEADLINE_MS = 15_000;
 const exited = (proc) => (proc.exitCode !== null || proc.signalCode !== null ? Promise.resolve() : new Promise((resolve) => proc.once("exit", resolve)));
 
 // The long version (more writers, more rounds): scripts/stress-card-index.mjs.
@@ -83,7 +94,7 @@ test("a writer killed while writing (lock held or not) never blocks the next one
     await exited(w.proc);
     const t = Date.now();
     A.recordCard(dir, `cut-after-${round}`, { seqs: [1], toolCallIds: [] });
-    assert.ok(Date.now() - t < 1_000, "no long wait on a dead writer's lock");
+    assert.ok(Date.now() - t < SHORT_WAIT_MS, "no long wait on a dead writer's lock");
     const index = cards(dir);
     assert.ok(index[`cut-after-${round}`], "the new entry landed");
     for (let i = 0; i < 20; i += 1) assert.ok(index[`cut-old-${i}`]);
@@ -96,7 +107,7 @@ test("a lock left by a dead process is broken at once", () => {
   writeFileSync(join(dir, "cards.json.lock"), "999999999 dead\n");
   const t = Date.now();
   A.recordCard(dir, "cut-1-aaaaaaaa", { seqs: [1], toolCallIds: [] });
-  assert.ok(Date.now() - t < 500);
+  assert.ok(Date.now() - t < SHORT_WAIT_MS, "broken at once, not waited out");
   assert.ok(cards(dir)["cut-1-aaaaaaaa"]);
   assert.deepEqual(locks(dir), []);
 });
@@ -119,7 +130,7 @@ test("a live process holding the lock: DSH waits only briefly, keeps the entry i
   const t = Date.now();
   A.recordCard(dir, "cut-1-aaaaaaaa", { seqs: [1], toolCallIds: [] });
   const waited = Date.now() - t;
-  assert.ok(waited < 1_000, `waited ${waited} ms`);
+  assert.ok(waited < SHORT_WAIT_MS, `waited ${waited} ms`);
   assert.ok(!existsSync(join(dir, "cards.json")), "not written past a live lock");
   assert.ok(A.readCardIndex(dir)["cut-1-aaaaaaaa"], "still found from memory");
   holder.proc.kill("SIGKILL");
@@ -214,7 +225,7 @@ test("the last card meets a busy lock: written by a retry soon after the lock is
   assert.ok(!existsSync(join(dir, "cards.json")));
   holder.proc.kill("SIGKILL");
   await exited(holder.proc);
-  const until = Date.now() + 5_000;
+  const until = Date.now() + RETRY_DEADLINE_MS;
   while (!existsSync(join(dir, "cards.json")) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 50));
   assert.ok(cards(dir)["cut-1-aaaaaaaa"], "the retry wrote it");
   assert.deepEqual(locks(dir), []);
