@@ -11,7 +11,16 @@ import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const base = mkdtempSync(join(tmpdir(), "strata-cardaside-"));
-after(() => rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+const procs = new Set();
+after(async () => {
+  // A failed test must not leave its writers running, and the folder in use.
+  await Promise.all([...procs].map((proc) => new Promise((resolve) => {
+    if (proc.exitCode !== null || proc.signalCode !== null) return resolve();
+    proc.once("exit", resolve);
+    proc.kill("SIGKILL");
+  })));
+  rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+});
 
 const A = await import("../lib/archive.js");
 const { deleteFolder } = await import("../lib/aside.js");
@@ -38,6 +47,29 @@ const lockOf = (dir) => join(dir, "cards.json.lock");
 const asides = (root) => readdirSync(root).filter((name) => name.startsWith(".purge-"));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * While `fn` runs, call `swap` once, right after cards.json in `dir` was read
+ * and closed (Windows moves no folder with an open file in it).
+ */
+async function afterRead(dir, swap, fn) {
+  let fd;
+  let done = false;
+  await withFs({
+    openSync: (real) => (path, ...rest) => {
+      const opened = real(path, ...rest);
+      if (!done && path === join(dir, "cards.json")) fd = opened;
+      return opened;
+    },
+    closeSync: (real) => (closed) => {
+      real(closed);
+      if (done || closed !== fd) return;
+      done = true;
+      swap();
+    },
+  }, fn);
+  assert.ok(done);
+}
+
 async function withFs(patch, fn) {
   const real = Object.fromEntries(Object.keys(patch).map((key) => [key, fs[key]]));
   for (const [key, make] of Object.entries(patch)) fs[key] = make(real[key]);
@@ -54,6 +86,7 @@ test("two processes write cards while the folder is taken aside and put back all
   const { root, dir } = world();
   const writers = ["a", "b"].map((key) => {
     const proc = fork(child, ["cards-steady", dir, key], { stdio: "ignore" });
+    procs.add(proc);
     const next = () => new Promise((resolve, reject) => {
       proc.once("message", resolve);
       proc.once("exit", () => reject(new Error("writer exited early")));
@@ -80,7 +113,8 @@ test("two processes write cards while the folder is taken aside and put back all
       try {
         renameSync(dir, join(root, `.purge-${DEAD}-${rounds}-0123abcd.s`));
       } catch (error) {
-        if (error.code !== "ENOENT") throw error;
+        // Windows refuses while a writer has a file in it open.
+        if (error.code !== "ENOENT" && process.platform !== "win32") throw error;
         await sleep(1);
         continue;
       }
@@ -182,17 +216,10 @@ test("the process itself does not wait for a lock it lost with the folder", () =
 test("a writer whose folder was replaced after it read the index does not write over the new one", async () => {
   const { root, dir, aside } = world();
   put(dir, { old: card(1) });
-  let swapped = false;
-  await withFs({ openSync: (real) => (path, ...rest) => {
-    const fd = real(path, ...rest);
-    if (!swapped && path === join(dir, "cards.json")) {
-      swapped = true;
-      renameSync(dir, aside);
-      put(dir, { fresh: card(2) });
-    }
-    return fd;
-  } }, () => A.recordCard(dir, "mine", card(3)));
-  assert.ok(swapped);
+  await afterRead(dir, () => {
+    renameSync(dir, aside);
+    put(dir, { fresh: card(2) });
+  }, () => A.recordCard(dir, "mine", card(3)));
   assert.deepEqual(cards(dir), { fresh: card(2), mine: card(3) });
   A.recoverAside(root);
   assert.deepEqual(cards(dir), { old: card(1), fresh: card(2), mine: card(3) });
@@ -203,18 +230,32 @@ for (const [name, between] of [["not there", () => {}], ["another one's", (dir) 
     const { root, dir, aside } = world();
     put(dir, { old: card(1) });
     let away = false;
-    await withFs({ openSync: (real) => (path, ...rest) => {
-      if (away || path !== join(dir, "cards.json")) return real(path, ...rest);
-      away = true;
-      renameSync(dir, aside);
-      between(dir);
-      try {
-        return real(path, ...rest);
-      } finally {
-        if (existsSync(dir)) renameSync(dir, join(root, `.purge-${DEAD}-2-0123abcd.s`));
-        renameSync(aside, dir);
-      }
-    } }, () => A.recordCard(dir, "mine", card(3)));
+    let fd;
+    const back = () => {
+      if (existsSync(dir)) renameSync(dir, join(root, `.purge-${DEAD}-2-0123abcd.s`));
+      renameSync(aside, dir);
+    };
+    await withFs({
+      openSync: (real) => (path, ...rest) => {
+        if (away || path !== join(dir, "cards.json")) return real(path, ...rest);
+        away = true;
+        renameSync(dir, aside);
+        between(dir);
+        try {
+          return (fd = real(path, ...rest));
+        } catch (error) {
+          back();
+          throw error;
+        }
+      },
+      // Read to the end first: Windows moves no folder with an open file in it.
+      closeSync: (real) => (closed) => {
+        real(closed);
+        if (closed !== fd) return;
+        fd = undefined;
+        back();
+      },
+    }, () => A.recordCard(dir, "mine", card(3)));
     assert.ok(away);
     A.recoverAside(root);
     const { fresh, ...rest } = cards(dir);
@@ -227,15 +268,7 @@ test("a folder made again for a card is in use; one that was there is claimed by
   const { dir, aside } = world();
   A.recordCard(dir, "one", card(1));
   assert.deepEqual(readdirSync(dir), ["cards.json"]);
-  let moved = false;
-  await withFs({ openSync: (real) => (path, ...rest) => {
-    const fd = real(path, ...rest);
-    if (!moved && path === join(dir, "cards.json")) {
-      moved = true;
-      renameSync(dir, aside);
-    }
-    return fd;
-  } }, () => A.recordCard(dir, "two", card(2)));
+  await afterRead(dir, () => renameSync(dir, aside), () => A.recordCard(dir, "two", card(2)));
   assert.deepEqual(cards(dir), { two: card(2) });
   assert.equal(ownerState(dir), "here");
 });
