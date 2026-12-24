@@ -365,16 +365,13 @@ test("a backup half written when the folder went and came back is finished", () 
       try {
         return real(path, ...rest);
       } finally {
-        // Back only after the writer tried to undo its first half.
-        const undo = fs.unlinkSync;
-        fs.unlinkSync = (target) => {
-          fs.unlinkSync = undo;
+        // Back when the writer comes to make the folder again.
+        const make = fs.mkdirSync;
+        fs.mkdirSync = (...args) => {
+          fs.mkdirSync = make;
           syncBuiltinESMExports();
-          try {
-            undo(target);
-          } finally {
-            fs.renameSync(aside, w.dir);
-          }
+          fs.renameSync(aside, w.dir);
+          return make(...args);
         };
         syncBuiltinESMExports();
       }

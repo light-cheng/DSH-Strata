@@ -194,6 +194,9 @@ test("a 0.5.5 process whose pid is written over is not forgotten", async () => {
   purgeEnded(root);
   assert.equal(raws(dir), 1);
   await old.exit();
+  // As when it had written last: its pid may be a mix, or another old one's written over.
+  assert.equal(ownerState(dir), "uncertain");
+  for (const name of readdirSync(dir)) utimesSync(join(dir, name), 1, 1);
   assert.equal(ownerState(dir), "free");
 });
 

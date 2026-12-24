@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { writeFileAtomic } from "./lib/atomic.js";
 import { intoFolder, newFileWriter } from "./lib/owner.js";
@@ -94,7 +94,7 @@ export function captureToolResult({ dir, toolCallId, text, turn, name, pathLabel
     const metaPath = `${file}.meta.json`;
     const writeNew = newFileWriter();
     intoFolder(dir, () => {
-      writeNew(file, bytes);
+      const written = writeNew(file, bytes);
       try {
         writeFileSync(metaPath, JSON.stringify({
           toolCallId,
@@ -105,8 +105,9 @@ export function captureToolResult({ dir, toolCallId, text, turn, name, pathLabel
           label: pathLabel || "",
         }), { mode: 0o600 });
       } catch (error) {
+        // The folder went (ENOENT): the backup is in the one that was moved, and what is here by now is another writer's.
         try {
-          unlinkSync(file);
+          if (error?.code !== "ENOENT" && statSync(file).ino === written) unlinkSync(file);
         } catch {}
         throw error;
       }
