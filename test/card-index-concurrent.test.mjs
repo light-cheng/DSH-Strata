@@ -246,6 +246,22 @@ test("the last card meets a busy lock and DSH exits: written on exit", { timeout
   assert.deepEqual(locks(dir), []);
 });
 
+test("the last card meets a busy lock and DSH exits while the lock is still held: the exit write keeps trying until it is free", { timeout: 30_000 }, async () => {
+  const dir = folder();
+  const holder = start("cards-lock-hold", dir, "s");
+  await holder.ready;
+  const writer = start("cards-last", dir, "w");
+  await writer.ready;
+  // One try waits at most ~370 ms for the lock; the holder lets go after that, well inside the 1 s exit budget.
+  holder.proc.send("450");
+  writer.proc.send("exit");
+  await exited(writer.proc);
+  holder.proc.kill("SIGKILL");
+  await exited(holder.proc);
+  assert.ok(existsSync(join(dir, "cards.json")) && cards(dir)["cut-w-last"], "written on exit once the lock was free");
+  assert.deepEqual(locks(dir), []);
+});
+
 test("a held card whose folder was purged is not written into a folder made again", { timeout: 30_000 }, async () => {
   const dir = folder();
   const holder = start("cards-lock-hold", dir, "s");

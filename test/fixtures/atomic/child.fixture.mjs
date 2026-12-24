@@ -1,7 +1,7 @@
 // Writer processes for atomic-owner.test.mjs and atomic-index.test.mjs.
 // argv: role, session folder, session key. Sends "go" once it is writing.
 import "../../helpers/isolated-home.mjs";
-import { writeFileSync } from "node:fs";
+import { unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const [role, dir, key] = process.argv.slice(2);
@@ -57,4 +57,6 @@ if (role === "owner-engine") {
   writeFileSync(join(dir, "cards.json.lock"), `${process.pid} held-by-test\n`, { flag: "wx", mode: 0o600 });
   process.send("go");
   setInterval(() => {}, 1_000);
+  // Told a number of ms: gives the lock up that much later, and stays alive.
+  process.on("message", (ms) => setTimeout(() => unlinkSync(join(dir, "cards.json.lock")), Number(ms)));
 }
