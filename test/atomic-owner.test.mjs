@@ -404,6 +404,84 @@ test("purge ended says before the confirm how many archives 0.5.5 left", async (
   }
 });
 
+// The 24-hour rule rests on the user having been told to close older DSH first.
+for (const [language, words] of [["en", (count, command) => `Kept ${count} archive(s) from version 0.5.5 or earlier: you have not been shown them yet, or they changed since. Send ${command} to see them, then confirm again.`], ["zh", (count, command) => `保留了 ${count} 个由 0.5.5 或更早的版本留下的存档：还没有提示过你，或者提示之后有变动。请先发送 ${command} 看提示，再确认。`]]) {
+  for (const command of ["/strata purge ended", "/strata purge ended archived"]) {
+    test(`an archive of 0.5.5 goes only after a preview that named it (${command}, ${language})`, async () => {
+      const quiet = { ownerAge: 3 * DAY, fileAge: 3 * DAY };
+      const show = (w, by = command) => purge(w, by.slice("/strata ".length), language).text;
+      const confirm = (w) => show(w, `${command} confirm`);
+      const kept = (w, count = 1) => {
+        const text = confirm(w);
+        assert.ok(text.includes(words(count, command)), text);
+        assert.ok(existsSync(w.cut));
+        return text;
+      };
+      startedAgo(9 * DAY);
+      try {
+        const direct = await world(DEAD, quiet);
+        assert.ok(!/Deleted|已删除|No archives|没有可清理/.test(kept(direct)), "nothing went, and it does not say there was nothing");
+        kept(direct);
+        show(direct);
+        assert.ok(!confirm(direct).includes(words(1, command)));
+        assert.equal(existsSync(direct.cut), false);
+
+        // Under 24 hours at the preview, over at the confirm.
+        const young = await world(DEAD, { ownerAge: 24 * HOUR - 60_000, fileAge: 24 * HOUR - 60_000 });
+        show(young);
+        const realNow = Date.now;
+        Date.now = () => realNow() + 2 * 60_000;
+        try {
+          kept(young);
+        } finally {
+          Date.now = realNow;
+        }
+
+        // Changed since: another text; another old process took it over.
+        for (const change of [(w) => writeFileSync(join(w.archive, "cut-2-0123abcd.txt"), "more"), (w) => writeFileSync(w.ownerFile, String(DEAD - 1))]) {
+          const w = await world(DEAD, quiet);
+          show(w);
+          change(w);
+          for (const name of fs.readdirSync(w.archive)) utimesSync(join(w.archive, name), (w.now - 2 * DAY) / 1000, (w.now - 2 * DAY) / 1000);
+          kept(w);
+          show(w);
+          confirm(w);
+          assert.equal(existsSync(w.cut), false);
+        }
+
+        // Others go at once, as before.
+        const mixed = await world(DEAD, quiet);
+        const other = join(mixed.archiveRoot, "sess-new");
+        mkdirSync(other);
+        writeFileSync(join(other, "owner"), GONE);
+        writeFileSync(join(other, CUT), "text");
+        assert.match(kept(mixed), language === "en" ? /^Deleted the archives of 1 / : /^已删除 1 /);
+        assert.equal(existsSync(other), false);
+      } finally {
+        startedAgo(HOUR);
+      }
+    });
+  }
+}
+
+test("a preview that leaves out archived sessions is none for them", async () => {
+  startedAgo(9 * DAY);
+  try {
+    const w = await world(DEAD, { ownerAge: 3 * DAY, fileAge: 3 * DAY });
+    w.ctx.get("workspaceRegistry").archivedSessionIds.push("sess-x");
+    purge(w, "purge ended");
+    purge(w, "purge ended archived confirm");
+    assert.ok(existsSync(w.cut));
+    purge(w, "purge ended archived");
+    purge(w, "purge ended confirm");
+    assert.ok(existsSync(w.cut));
+    purge(w, "purge ended archived confirm");
+    assert.equal(existsSync(w.cut), false);
+  } finally {
+    startedAgo(HOUR);
+  }
+});
+
 // ------------------------------------------------------------------ real processes
 
 // Two writers of this version, as when two DSH processes have one session open:
