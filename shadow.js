@@ -8,7 +8,7 @@ import { ownerState, pidAlive } from "./lib/owner.js";
 const PLUGIN_NAME = ROTATION_FILE;
 // Fold records and the card list are small and are what search_context,
 // decompress and the fold tree read; rotation never deletes them.
-const INDEX_NAME = /^(?:fold-f\d+\.json|cards\.json)$/;
+const INDEX_NAME = /^(?:fold-f\d+\.json|cards\.json(?:\.held-\d+-[0-9a-f]{8})?)$/;
 
 export function isPluginShadowName(name) {
   return PLUGIN_NAME.test(name);

@@ -122,7 +122,7 @@ test("a rename that keeps failing: old index kept, one warning, no throw, bounde
   assert.equal(readFileSync(cards(dir), "utf8"), before, "old file untouched");
   assert.deepEqual(temps(dir), []);
   assert.equal(log.lines.length, 1, log.lines.join("\n"));
-  assert.ok(A.readCardIndex(dir)["cut-1-aaaaaaaa"], "search still sees the entry held in memory");
+  assert.ok(A.readCardIndex(dir)["cut-1-aaaaaaaa"], "search still sees the entry");
   A.recordCard(dir, "cut-3-cccccccc", { seqs: [3], toolCallIds: ["c"] });
   const index = JSON.parse(readFileSync(cards(dir), "utf8"));
   assert.equal(Object.keys(index).length, 33);
@@ -321,7 +321,7 @@ test("purge: a temp file that cannot be removed is not an archive file left behi
   assert.deepEqual(readdirSync(dir), [], "upkeep gets it later");
 });
 
-test("purge confirm on this session drops entries still held in memory", async () => {
+test("purge confirm on this session drops entries still waiting for the index", async () => {
   const dir = folder();
   seed(dir);
   await withFs({ renameSync: () => () => {

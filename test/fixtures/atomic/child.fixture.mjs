@@ -3,7 +3,7 @@
 import "../../helpers/isolated-home.mjs";
 import fs, { unlinkSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
 const [role, dir, key] = process.argv.slice(2);
 // Never outlive the test run.
@@ -43,6 +43,10 @@ if (role === "owner-engine") {
   // A whole run of distinct cards, then report and exit (card-index-concurrent.test.mjs).
   const { recordCard } = await import("../../../lib/archive.js");
   const count = Number(process.argv[5] || 300);
+  if (process.argv[6] === "nosync") {
+    fs.fsyncSync = () => {};
+    syncBuiltinESMExports();
+  }
   process.send("go");
   await new Promise((resolve) => process.once("message", resolve));
   for (let i = 0; i < count; i += 1) recordCard(dir, `cut-${key}-${i}`, { seqs: [i], toolCallIds: [`call-${key}-${i}`] });
@@ -81,31 +85,6 @@ if (role === "owner-engine") {
   recordCard(dir, `cut-${key}-last`, { seqs: [1], toolCallIds: [] });
   process.send("go");
   process.once("message", () => process.exit(0));
-} else if (role === "cards-exit") {
-  // One card held after a busy lock, then exit when told. What stands in the way
-  // (the lock; or, with a path given, the folder being there) goes when the
-  // product looks why its first write at exit failed (card-index-aside.test.mjs).
-  const { recordCard } = await import("../../../lib/archive.js");
-  const aside = process.argv[5];
-  recordCard(dir, `cut-${key}-last`, { seqs: [1], toolCallIds: [] });
-  process.send("go");
-  process.once("message", () => {
-    const [look, at, clear] = aside
-      ? ["readdirSync", dirname(dir), () => fs.renameSync(aside, dir)]
-      : ["existsSync", dir, () => fs.unlinkSync(join(dir, "cards.json.lock"))];
-    const real = fs[look];
-    fs[look] = (path, ...rest) => {
-      const seen = real(path, ...rest);
-      if (path === at) {
-        fs[look] = real;
-        syncBuiltinESMExports();
-        clear();
-      }
-      return seen;
-    };
-    syncBuiltinESMExports();
-    process.exit(0);
-  });
 } else if (role === "cards-lock-hold") {
   // Holds the card index lock as a live process would, until killed.
   writeFileSync(join(dir, "cards.json.lock"), `${process.pid} held-by-test\n`, { flag: "wx", mode: 0o600 });

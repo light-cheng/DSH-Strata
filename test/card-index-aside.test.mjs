@@ -96,10 +96,10 @@ test("two processes write cards while the folder is taken aside and put back all
   const done = writers.map((writer) => writer.next());
   for (const { proc } of writers) proc.send("stop");
   const counts = await Promise.all(done);
-  // The writers' last retries, and what a busy lock left aside.
+  // What a busy lock left aside.
   await Promise.all(writers.map((writer) => writer.gone));
   A.recoverAside(root);
-  const index = cards(dir);
+  const index = A.readCardIndex(dir);
   const lost = writers.flatMap(({ key }, k) => Array.from({ length: counts[k] }, (_, i) => `cut-${key}-${i}`).filter((id) => !index[id]));
   assert.deepEqual(lost, []);
   assert.deepEqual(asides(root), []);
@@ -177,24 +177,6 @@ test("the process itself does not wait for a lock it lost with the folder", () =
   A.recordCard(dir, "mine", card(1));
   assert.deepEqual(cards(dir), { mine: card(1) });
   assert.equal(existsSync(lockOf(dir)), false);
-});
-
-test("a process that exits while the folder is aside or the lock is busy still writes what it holds", async () => {
-  for (const busy of [false, true]) {
-    const { dir, aside } = world();
-    writeFileSync(lockOf(dir), `${process.pid} someone\n`);
-    const proc = fork(child, ["cards-exit", dir, "k", busy ? "" : aside], { stdio: "ignore" });
-    await new Promise((resolve) => proc.once("message", resolve));
-    if (!busy) {
-      renameSync(dir, aside);
-      unlinkSync(lockOf(aside));
-    }
-    const gone = new Promise((resolve) => proc.once("exit", resolve));
-    // It frees the lock, or puts the folder back, once its first try at exit has failed.
-    proc.send("exit");
-    await gone;
-    assert.deepEqual(Object.keys(cards(dir)), ["cut-k-last"]);
-  }
 });
 
 test("a writer whose folder was replaced after it read the index does not write over the new one", async () => {

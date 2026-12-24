@@ -59,27 +59,31 @@ function start(role, dir, key, ...rest) {
  * for as long as it runs. 3 s sits well above the first and well below the second.
  */
 const SHORT_WAIT_MS = 3_000;
-/** The first retries of a held card come 0.5 s and 2.5 s after it was held; 10 s more for the third. */
-const RETRY_DEADLINE_MS = 15_000;
 const exited = (proc) => (proc.exitCode !== null || proc.signalCode !== null ? Promise.resolve() : new Promise((resolve) => proc.once("exit", resolve)));
 
 // The long version (more writers, more rounds): scripts/stress-card-index.mjs.
-test("four processes writing 100 cards each into one index at once: none is lost", { timeout: 120_000 }, async () => {
-  for (let round = 0; round < 2; round += 1) {
-    const dir = folder();
-    const writers = [0, 1, 2, 3].map((k) => start("cards-many", dir, `p${k}`, "100"));
-    await Promise.all(writers.map((w) => w.ready));
-    const done = writers.map((w) => new Promise((resolve) => w.proc.on("message", (m) => m === "done" && resolve())));
-    for (const w of writers) w.proc.send("start");
-    await Promise.all(done);
-    await Promise.all(writers.map((w) => exited(w.proc)));
-    const index = cards(dir);
-    const lost = [];
-    for (let k = 0; k < 4; k += 1) for (let i = 0; i < 100; i += 1) if (!index[`cut-p${k}-${i}`]) lost.push(`p${k}-${i}`);
-    assert.deepEqual(lost, [], `round ${round}: ${lost.length} entries lost`);
-    assert.deepEqual(locks(dir), [], "no lock left behind");
-  }
-});
+// Without waiting for the disk, which has nothing to do with taking turns and takes minutes on a busy one; a small run does wait.
+for (const [count, rounds, disk] of [[100, 2, "nosync"], [10, 1, "sync"]]) {
+  test(`four processes writing ${count} cards each into one index at once: none is lost (${disk})`, { timeout: 120_000 }, async () => {
+    for (let round = 0; round < rounds; round += 1) {
+      const dir = folder();
+      const writers = [0, 1, 2, 3].map((k) => start("cards-many", dir, `p${k}`, String(count), disk));
+      await Promise.all(writers.map((w) => w.ready));
+      const done = writers.map((w) => new Promise((resolve) => w.proc.on("message", (m) => m === "done" && resolve())));
+      for (const w of writers) w.proc.send("start");
+      await Promise.all(done);
+      await Promise.all(writers.map((w) => exited(w.proc)));
+      const ids = [0, 1, 2, 3].flatMap((k) => Array.from({ length: count }, (_, i) => `cut-p${k}-${i}`));
+      const found = A.readCardIndex(dir);
+      assert.deepEqual(ids.filter((id) => !found[id]), [], `round ${round}: lost`);
+      assert.deepEqual(locks(dir), [], "no lock left behind");
+      // Those that met a busy lock wait beside the index for the next write.
+      A.recordCard(dir, "cut-last", { seqs: [1], toolCallIds: [] });
+      assert.deepEqual(Object.keys(cards(dir)).sort(), [...ids, "cut-last"].sort());
+      assert.deepEqual(readdirSync(dir), ["cards.json"]);
+    }
+  });
+}
 
 test("a writer killed while writing (lock held or not) never blocks the next one, and nothing old is lost", { timeout: 120_000 }, async () => {
   for (let round = 0; round < 12; round += 1) {
@@ -123,7 +127,7 @@ test("a lock far older than any write is broken even if its pid is alive (pid re
   assert.deepEqual(locks(dir), []);
 });
 
-test("a live process holding the lock: DSH waits only briefly, keeps the entry in memory, and writes it once the lock is free", { timeout: 30_000 }, async () => {
+test("a live process holding the lock: DSH waits only briefly, keeps the entry in a file of its own, and the next write takes it in", { timeout: 30_000 }, async () => {
   const dir = folder();
   const holder = start("cards-lock-hold", dir, "s");
   await holder.ready;
@@ -132,7 +136,7 @@ test("a live process holding the lock: DSH waits only briefly, keeps the entry i
   const waited = Date.now() - t;
   assert.ok(waited < SHORT_WAIT_MS, `waited ${waited} ms`);
   assert.ok(!existsSync(join(dir, "cards.json")), "not written past a live lock");
-  assert.ok(A.readCardIndex(dir)["cut-1-aaaaaaaa"], "still found from memory");
+  assert.ok(A.readCardIndex(dir)["cut-1-aaaaaaaa"], "still found");
   holder.proc.kill("SIGKILL");
   await exited(holder.proc);
   A.recordCard(dir, "cut-2-bbbbbbbb", { seqs: [2], toolCallIds: [] });
@@ -213,65 +217,6 @@ test("the folder moved away mid-write (a purge): made again and written once mor
   assert.ok(cards(dir)["cut-1-aaaaaaaa"], "written into the folder made again");
   assert.deepEqual(locks(dir), []);
   assert.ok(cards(moved)["cut-0-00000000"], "the moved folder keeps what it had");
-});
-
-// ------------------------------------------------------------------ the last card meets a busy lock
-
-test("the last card meets a busy lock: written by a retry soon after the lock is free, no new card needed", { timeout: 30_000 }, async () => {
-  const dir = folder();
-  const holder = start("cards-lock-hold", dir, "s");
-  await holder.ready;
-  A.recordCard(dir, "cut-1-aaaaaaaa", { seqs: [1], toolCallIds: [] });
-  assert.ok(!existsSync(join(dir, "cards.json")));
-  holder.proc.kill("SIGKILL");
-  await exited(holder.proc);
-  const until = Date.now() + RETRY_DEADLINE_MS;
-  while (!existsSync(join(dir, "cards.json")) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 50));
-  assert.ok(cards(dir)["cut-1-aaaaaaaa"], "the retry wrote it");
-  assert.deepEqual(locks(dir), []);
-});
-
-test("the last card meets a busy lock and DSH exits: written on exit", { timeout: 30_000 }, async () => {
-  const dir = folder();
-  const holder = start("cards-lock-hold", dir, "s");
-  await holder.ready;
-  const writer = start("cards-last", dir, "w");
-  await writer.ready;
-  assert.ok(!existsSync(join(dir, "cards.json")), "held, not written");
-  holder.proc.kill("SIGKILL");
-  await exited(holder.proc);
-  writer.proc.send("exit");
-  await exited(writer.proc);
-  assert.ok(cards(dir)["cut-w-last"], "flushed on exit");
-  assert.deepEqual(locks(dir), []);
-});
-
-test("the last card meets a busy lock and DSH exits while the lock is still held: the exit write keeps trying until it is free", { timeout: 30_000 }, async () => {
-  const dir = folder();
-  const holder = start("cards-lock-hold", dir, "s");
-  await holder.ready;
-  const writer = start("cards-last", dir, "w");
-  await writer.ready;
-  // One try waits at most ~370 ms for the lock; the holder lets go after that, well inside the 1 s exit budget.
-  holder.proc.send("450");
-  writer.proc.send("exit");
-  await exited(writer.proc);
-  holder.proc.kill("SIGKILL");
-  await exited(holder.proc);
-  assert.ok(existsSync(join(dir, "cards.json")) && cards(dir)["cut-w-last"], "written on exit once the lock was free");
-  assert.deepEqual(locks(dir), []);
-});
-
-test("a held card whose folder was purged is not written into a folder made again", { timeout: 30_000 }, async () => {
-  const dir = folder();
-  const holder = start("cards-lock-hold", dir, "s");
-  await holder.ready;
-  A.recordCard(dir, "cut-1-aaaaaaaa", { seqs: [1], toolCallIds: [] });
-  holder.proc.kill("SIGKILL");
-  await exited(holder.proc);
-  rmSync(dir, { recursive: true, force: true });
-  await new Promise((resolve) => setTimeout(resolve, 2_800));
-  assert.ok(!existsSync(dir), "not made again");
 });
 
 test("entries a killed process never wrote come back from the session log with the session's next card", () => {

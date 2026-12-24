@@ -20,7 +20,7 @@ after(() => {
 
 const A = await import("../lib/archive.js");
 const { ownerState } = await import("../lib/owner.js");
-const { rotateShadow } = await import("../shadow.js");
+const { listShadowEntries, rotateShadow } = await import("../shadow.js");
 const child = fileURLToPath(new URL("./fixtures/atomic/child.fixture.mjs", import.meta.url));
 
 const DEAD = 999_999_999;
@@ -117,6 +117,22 @@ test("not deleted when the write did not land", async () => {
   assert.deepEqual(A.readCardIndex(dir), { old: card(1), one: card(2), two: card(3) });
 });
 
+test("written over by a writer without the lock (0.5.5): written again before the file goes", async () => {
+  const dir = folder();
+  put(dir, "cards.json", { old: card(1) });
+  put(dir, H1, { one: card(2) });
+  let over = false;
+  await withFs({ renameSync: (real) => (from, to) => {
+    real(from, to);
+    if (over || basename(String(to)) !== "cards.json") return;
+    over = true;
+    put(dir, "cards.json", { old: card(1), two: card(3) });
+  } }, () => A.recordCard(dir, "two", card(3)));
+  assert.ok(over);
+  assert.deepEqual(cards(dir), { one: card(2), old: card(1), two: card(3) });
+  assert.deepEqual(held(dir), []);
+});
+
 test("a broken one is skipped and kept, and does not stop the others", () => {
   const dir = folder();
   const bad = { "00000003": "{broken", "00000004": "[]", "00000005": '{"x":null}', "00000006": "" };
@@ -174,6 +190,7 @@ test("size-cap rotation counts it and never deletes it", () => {
   put(dir, H1, { one: card(1) });
   put(dir, "owner", `${DEAD}\n`);
   for (const name of [CUT, H1]) utimesSync(join(dir, name), OLD, OLD);
+  assert.ok(listShadowEntries(dirname(dir)).some((file) => file.name === H1));
   rotateShadow({ dir: dirname(dir), incomingBytes: 10, protectPath: "", sessionKey: "mine", cap: 20 });
   assert.equal(existsSync(join(dir, CUT)), false);
   assert.deepEqual(held(dir), [H1]);
@@ -199,6 +216,19 @@ test("aside and back: whole, merged, and next to a file of the same name; read w
   A.recordCard(dir, "last", card(4));
   assert.deepEqual(cards(dir), { one: card(1), old: card(2), other: card(3), last: card(4) });
   assert.deepEqual(held(dir), []);
+});
+
+test("put back next to another file of the same name: both stay", () => {
+  const dir = folder();
+  const root = dirname(dir);
+  put(dir, H1, { one: card(1) });
+  renameSync(dir, join(root, `.purge-${DEAD}-1-0123abcd.s`));
+  mkdirSync(dir);
+  put(dir, H1, { other: card(2) });
+  A.recoverAside(root);
+  assert.equal(held(dir).length, 2);
+  assert.deepEqual(A.readCardIndex(dir), { one: card(1), other: card(2) });
+  assert.deepEqual(readdirSync(root), ["s"]);
 });
 
 test("waiting cards do not bring a deleted archive back", async () => {
