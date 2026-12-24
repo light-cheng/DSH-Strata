@@ -137,6 +137,52 @@ test("an index an older Strata is still writing is waited for, not taken for a b
   assert.equal(existsSync(`${index(dir)}.bad`), false);
 });
 
+test("an older Strata has the index open when ours takes its place: what it writes into the old one is not lost", { skip: process.platform === "win32" }, () => {
+  for (const slow of [false, true]) {
+    const { dir } = world();
+    put(dir, { a: card(1) });
+    let finish;
+    const write = () => A.recordCard(dir, "mine", card(4));
+    withFs({ renameSync: (real) => (from, to) => {
+      if (to === index(dir) && !finish) {
+        finish = halfWritten(dir, THEIRS);
+        if (!slow) finish();
+      }
+      return real(from, to);
+    } }, () => (slow ? whileWaiting(() => finish(), write) : write()));
+    assert.deepEqual(ids(dir), ["a", "b", "mine", "theirs"], slow ? "still writing" : "written");
+  }
+});
+
+test("an older Strata that never stops writing over ours: what it lost by that waits in a file, and is found", { skip: process.platform === "win32" }, () => {
+  const { dir } = world();
+  put(dir, { a: card(1) });
+  let round = 0;
+  withFs({ renameSync: (real) => (from, to) => {
+    if (to !== index(dir)) return real(from, to);
+    round += 1;
+    const finish = halfWritten(dir, { a: card(1), [`into-the-old-one-${round}`]: card(round) });
+    real(from, to);
+    finish();
+    put(dir, { a: card(1), [`stale-${round}`]: card(round) });
+  } }, () => A.recordCard(dir, "mine", card(4)));
+  assert.ok(round > 1);
+  const all = ["a", "mine", ...Array.from({ length: round }, (_, i) => [`into-the-old-one-${i + 1}`, `stale-${i + 1}`]).flat()].sort();
+  assert.deepEqual(Object.keys(A.readCardIndex(dir)).sort(), all);
+  A.recordCard(dir, "next", card(5));
+  assert.deepEqual(ids(dir), [...all, "next"].sort());
+  assert.deepEqual(held(dir), []);
+});
+
+test("a card an older Strata writes over later comes back with this process's next one", () => {
+  const { dir } = world();
+  put(dir, { a: card(1) });
+  A.recordCard(dir, "one", card(2));
+  put(dir, { a: card(1), theirs: card(3) });
+  A.recordCard(dir, "two", card(4));
+  assert.deepEqual(ids(dir), ["a", "one", "theirs", "two"]);
+});
+
 test("reading waits for it too", () => {
   const { dir } = world();
   const finish = halfWritten(dir, THEIRS);
