@@ -40,7 +40,7 @@ DSH-Mem0 这边：不用改。可选：召回结果没变时不要改动 `mem0:r
 约定：
 
 1. **Strata 提供一个只读服务 `strataBudget`。** 它是 cordis service，Mem0 用 `ctx.inject(['strataBudget'], ...)` 选择性注入；没装 Strata 时 Mem0 照旧工作。
-   - `pressure(session) → { totalTokens, window, ratio, stage }`，`stage` 取 `normal` / `tight`（≥ 65%，L1 停切线）/ `critical`（≥ 75%，强制落地线）。
+   - `pressure(session) → { totalTokens, window, ratio, stage }`，`stage` 取 `normal` / `tight`（≥ 65%，L1 停切线）/ `critical`（≥ 硬强制线：默认 75%，打开 token 上限时取 75% 与 1.3 倍上限中较低的一条）。每次调用都按设置页当前的值算，设置页改了上限不用重启。
    - `allowance(session, name, wanted) → number`，返回这一段这一轮最多可以用多少 token：
      - `normal`：给足 `wanted`；
      - `tight`：给 `wanted` 的一半；

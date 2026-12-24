@@ -385,3 +385,25 @@ test("switching back to a model used before asks again and uses the new answer",
   assert.equal(layer.state(agent).maxTokens, 12_000);
   assert.deepEqual(llm.calls, ["p/big", "p/small", "p/big"]);
 });
+
+test("with a token cap (#36), the capped lines follow the switch: 1M capped → 200K on percentages → 1M capped again", async () => {
+  const { hardLine, tailCapTokens } = await import("../lib/settings.js");
+  const { session, agent, layer } = setup({ STRATA_AUTO_FOLD_MAX_TOKENS: "180000" });
+  assert.equal(layer.settings.autoFoldMaxTokens, 180_000);
+  const check = (window, capped, label) => {
+    const lines = layer.foldLines(agent);
+    assert.deepEqual(lines, foldLines(layer.settings, { window, ...layer.routeOf(agent) }), `${label}: foldLines on the new window`);
+    assert.equal(lines.capped, capped, `${label}: capped`);
+    assert.equal(layer.layout(session).tail.capTokens, tailCapTokens(layer.settings, window), `${label}: protected tail cap`);
+    return { fold: Math.round(lines.autoFoldPct * window), force: Math.round(lines.autoFoldForcePct * window), hard: Math.round(hardLine(layer.settings, window)) };
+  };
+  assert.equal(await layer.resolveWindow(agent), 1_000_000);
+  assert.deepEqual(check(1_000_000, true, "1M"), { fold: 180_000, force: 216_000, hard: 234_000 });
+  switchTo(session, "small");
+  assert.equal(await layer.resolveWindow(agent), 200_000);
+  const small = check(200_000, false, "200K");
+  assert.ok(small.fold < 180_000 && small.hard <= 200_000 * layer.settings.forcePct, `200K keeps its lower percentage lines: ${JSON.stringify(small)}`);
+  switchTo(session, "big");
+  assert.equal(await layer.resolveWindow(agent), 1_000_000);
+  assert.deepEqual(check(1_000_000, true, "back to 1M"), { fold: 180_000, force: 216_000, hard: 234_000 });
+});
