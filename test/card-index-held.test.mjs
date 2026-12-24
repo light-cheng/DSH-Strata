@@ -19,6 +19,7 @@ after(() => {
 });
 
 const A = await import("../lib/archive.js");
+const { withLock } = await import("../lib/atomic.js");
 const { ownerState } = await import("../lib/owner.js");
 const { listShadowEntries, rotateShadow } = await import("../shadow.js");
 const child = fileURLToPath(new URL("./fixtures/atomic/child.fixture.mjs", import.meta.url));
@@ -241,4 +242,18 @@ test("waiting cards do not bring a deleted archive back", async () => {
   assert.deepEqual(A.readCardIndex(dir), {});
   await new Promise((resolve) => setTimeout(resolve, 700));
   assert.equal(existsSync(dir), false);
+});
+
+test("0.5.5 writes over cards that had waited in a file of their own: the next card brings them back", () => {
+  const dir = folder();
+  put(dir, "cards.json", { old: card(1) });
+  // One of this process, one of a process that has gone.
+  withLock(join(dir, "cards.json"), () => A.recordCard(dir, "mine", card(2)));
+  put(dir, H1, { gone: card(3) });
+  assert.equal(held(dir).length, 2);
+  A.recordCard(dir, "two", card(4));
+  assert.deepEqual(held(dir), []);
+  put(dir, "cards.json", { old: card(1), theirs: card(5) }); // from what it read before
+  A.recordCard(dir, "three", card(6));
+  assert.deepEqual(cards(dir), { old: card(1), theirs: card(5), mine: card(2), gone: card(3), two: card(4), three: card(6) });
 });
