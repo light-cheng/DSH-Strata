@@ -417,8 +417,8 @@ test("the folder goes between a backup and its record, and another writer saves 
   const { root, dir } = world();
   const file = join(dir, rawName("call-1"));
   let gone = false;
-  const out = withFs({ writeFileSync: (real) => (path, ...rest) => {
-    if (gone || path !== `${file}.meta.json`) return real(path, ...rest);
+  const out = withFs({ linkSync: (real) => (path, ...rest) => {
+    if (gone || rest[0] !== `${file}.meta.json`) return real(path, ...rest);
     gone = true;
     renameSync(dir, join(root, `.purge-${process.pid}-1-0123abcd.s`));
     try {
@@ -438,15 +438,18 @@ test("a backup whose record cannot be written is taken back, but never another w
   for (const replaced of [false, true]) {
     const { dir } = world();
     const file = join(dir, rawName("call-1"));
-    const out = withFs({ writeFileSync: (real) => (path, ...rest) => {
-      if (path !== `${file}.meta.json`) return real(path, ...rest);
-      if (replaced) {
+    let done = false;
+    const refuse = (real) => (...args) => {
+      if (!args.slice(0, 2).includes(`${file}.meta.json`)) return real(...args);
+      if (replaced && !done) {
+        done = true;
         rmSync(file);
-        real(join(dir, "spare"), ""); // so that the new file gets another inode
-        real(file, "output");
+        writeFileSync(join(dir, "spare"), ""); // so that the new file gets another inode
+        writeFileSync(file, "output");
       }
       throw refused("ENOSPC");
-    } }, () => captureToolResult({ dir, toolCallId: "call-1", text: "output" }));
+    };
+    const out = withFs({ linkSync: refuse, writeFileSync: refuse }, () => captureToolResult({ dir, toolCallId: "call-1", text: "output" }));
     assert.equal(out.ok, false);
     assert.equal(existsSync(file), replaced);
   }

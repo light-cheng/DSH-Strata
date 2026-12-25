@@ -95,8 +95,12 @@ test("taken in by the next write, once: the index wins, and a file left after it
   const all = { both: card(1), one: card(2), two: card(3) };
   assert.deepEqual(A.readCardIndex(dir), all);
   // As if killed between the write and the delete.
-  await withFs({ unlinkSync: (real) => (path) => {
-    if (held(dir).includes(basename(String(path)))) throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+  const taken = new Set();
+  await withFs({ renameSync: (real) => (from, to) => {
+    if ([H1, H2].includes(basename(String(from)))) taken.add(String(to));
+    return real(from, to);
+  }, unlinkSync: (real) => (path) => {
+    if (taken.has(String(path))) throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
     return real(path);
   } }, () => A.recordCard(dir, "three", card(4)));
   assert.deepEqual(cards(dir), { ...all, three: card(4) });

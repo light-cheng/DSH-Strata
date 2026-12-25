@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { basename, join } from "node:path";
-import { writeFileAtomic } from "./lib/atomic.js";
+import { createWhole, writeFileAtomic } from "./lib/atomic.js";
 import { intoFolder, newFileWriter } from "./lib/owner.js";
 
 export const PRUNE_MARKER = "[... tool result middle pruned ...]";
@@ -81,6 +81,38 @@ export function rawExcerptText(surface, record) {
   return { text: surfaceText, raw: undefined };
 }
 
+const inodeOf = (file) => {
+  try {
+    return statSync(file).ino;
+  } catch {
+    return 0;
+  }
+};
+
+/**
+ * The checksum record of a backup just written. One that is there already stays
+ * when it belongs to the text there (another writer made both, in a folder put
+ * in place of ours), and is replaced when it is left from a text long gone.
+ * @param {number} written the text's file (newFileWriter)
+ */
+function writeMeta(file, toolCallId, body, written) {
+  const metaPath = `${file}.meta.json`;
+  try {
+    createWhole(metaPath, body, { fsync: false });
+  } catch (error) {
+    if (error?.code !== "EEXIST") throw error;
+    if (readExisting(file, toolCallId).ok) return;
+    if (written && inodeOf(file) !== written) throw error;
+    writeFileAtomic(metaPath, body, 0o600, { fsync: false });
+  }
+  if (written ? inodeOf(file) === written : readExisting(file, toolCallId).ok) return;
+  // The folder was swapped in between. Without a text there, it is written again.
+  if (!existsSync(file)) throw Object.assign(new Error("the folder was replaced"), { code: "ENOENT" });
+  // This record is not of the text there.
+  unlinkSync(metaPath);
+  throw Object.assign(new Error("another writer's backup is there"), { code: "EEXIST" });
+}
+
 /** `session` is the id the backup is kept for (lib/folder.js). `claim` puts this process's pid in the folder, before the write and again whenever the folder had to be made anew (lib/owner.js intoFolder). */
 export function captureToolResult({ dir, toolCallId, text, turn, name, pathLabel, session, claim = () => {} }) {
   if (!toolCallId) return { ok: false, reason: "missing-id", toolCallId: "" };
@@ -91,12 +123,11 @@ export function captureToolResult({ dir, toolCallId, text, turn, name, pathLabel
   try {
     const bytes = Buffer.from(body, "utf8");
     const hash = contentHash(bytes);
-    const metaPath = `${file}.meta.json`;
     const writeNew = newFileWriter();
     intoFolder(dir, () => {
       const written = writeNew(file, bytes);
       try {
-        writeFileSync(metaPath, JSON.stringify({
+        writeMeta(file, toolCallId, JSON.stringify({
           toolCallId,
           bytes: bytes.length,
           sha256: hash,
@@ -104,11 +135,11 @@ export function captureToolResult({ dir, toolCallId, text, turn, name, pathLabel
           name: name || "",
           label: pathLabel || "",
           session,
-        }), { mode: 0o600 });
+        }), written);
       } catch (error) {
         // The folder went (ENOENT): the backup is in the one that was moved, and what is here by now is another writer's.
         try {
-          if (error?.code !== "ENOENT" && statSync(file).ino === written) unlinkSync(file);
+          if (error?.code !== "ENOENT" && written && inodeOf(file) === written) unlinkSync(file);
         } catch {}
         throw error;
       }
