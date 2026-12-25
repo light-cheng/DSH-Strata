@@ -11,6 +11,7 @@ import os, { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fakeAgent, fakeContext, FakeSession } from "./helpers/fake-dsh.mjs";
+import { asPid } from "./helpers/pids.mjs";
 
 const base = mkdtempSync(join(tmpdir(), "strata-review-owner-"));
 after(() => rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
@@ -128,22 +129,17 @@ test("0.5.5 writes over an owner written in place: the mixed pid is judged by it
     if (String(to) === w.owner) throw refused("EPERM");
     return real(from, to);
   } };
-  withFs(held, () => claimOwner(w.dir));
-  // This process played 8236, and has exited; 972 wrote over it and still runs.
-  const say = (name, text) => writeFileSync(join(w.dir, name), text);
-  for (const name of readdirSync(w.dir).filter((entry) => /^owner\.old-/.test(entry))) {
-    const text = readFileSync(join(w.dir, name), "utf8");
-    say(name, text.replace(String(process.pid), "8236"));
-  }
-  rmSync(join(w.dir, `owner.${process.pid}`));
-  say("owner", "9726\n");
+  // 8236 has exited; 972 wrote over it and still runs.
+  asPid(8236, [972], () => withFs(held, () => claimOwner(w.dir)));
+  rmSync(join(w.dir, "owner.8236"));
+  writeFileSync(w.owner, "9726\n");
   w.age(72 * HOUR);
-  const state = () => ownerState(w.dir, { byHand: true, alive: (pid) => pid === 972 });
+  const state = () => asPid(54_321, [972], () => ownerState(w.dir, { byHand: true }));
   assert.equal(state(), "uncertain");
   // Another process of this version takes the folder, and exits.
-  claimOwner(w.dir);
-  rmSync(join(w.dir, `owner.${process.pid}`));
-  say("owner", `${DEAD}\n`);
+  asPid(10_000, [972], () => claimOwner(w.dir));
+  rmSync(join(w.dir, "owner.10000"));
+  writeFileSync(w.owner, `${DEAD}\n`);
   w.age(72 * HOUR);
   assert.equal(state(), "uncertain", "after a takeover");
 });
