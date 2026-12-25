@@ -4,11 +4,12 @@
 // exact step, so these fail every time or never.
 import "./helpers/isolated-home.mjs";
 import assert from "node:assert/strict";
-import fs, { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, writeSync } from "node:fs";
+import fs, { closeSync, existsSync, fstatSync, linkSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, writeSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import os, { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { asPid } from "./helpers/pids.mjs";
 
 const base = mkdtempSync(join(tmpdir(), "strata-races-"));
 after(() => rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
@@ -269,23 +270,69 @@ for (const when of ["before", "after"]) {
   });
 }
 
-test("an older Strata has emptied the owner when ours is put there, and writes its pid then", () => {
-  const { dir } = world();
-  const fd = openSync(join(dir, "owner"), "w");
-  claimOwner(dir);
-  writeSync(fd, String(process.ppid));
+// 0.5.5 has emptied `owner`, and writes its pid only after others have claimed
+// the folder. Windows can refuse the rename onto a file that is open: ours is
+// written in place then, and 0.5.5 writes over it. What that reads as depends
+// on the lengths of the pids, so they are given here.
+const OURS = 6540;
+const LATER = 54_321;
+const notOnto = (dir) => ({ renameSync: (real) => (from, to) => {
+  if (to === join(dir, "owner")) throw refused("EPERM");
+  return real(from, to);
+} });
+/** What `owner` says and what it comes to, for a third process, once ours has exited. */
+function writtenLate(dir, claims, pid, open, claim = (fn) => fn()) {
+  const owner = join(dir, "owner");
+  writeFileSync(owner, "");
+  const file = open(owner);
+  asPid(OURS, [pid], () => claim(() => {
+    claimOwner(dir);
+    for (let i = 1; i < claims; i += 1) {
+      writeFileSync(owner, "");
+      claimOwner(dir);
+    }
+  }));
+  const fd = file.fd ?? openSync(file.path, "r+");
+  const inPlace = fstatSync(fd, { bigint: true }).ino === statSync(owner, { bigint: true }).ino;
+  writeSync(fd, String(pid), 0);
   closeSync(fd);
-  comeAndGone(dir);
-  assert.equal(ownerState(dir), "elsewhere");
-});
+  rmSync(join(dir, `owner.${OURS}`));
+  return { inPlace, text: readFileSync(owner, "utf8"), state: asPid(LATER, [pid], () => ownerState(dir)) };
+}
+/** The file 0.5.5 has open, by another name: an open one could not be renamed over on every system. */
+const byName = (owner) => {
+  const path = join(owner, "..", "..", "open-in-0.5.5");
+  linkSync(owner, path);
+  return { path };
+};
+
+for (const [length, pid, text, state] of [["shorter", 812, "8120\n", "uncertain"], ["as long", 8123, "8123\n", "elsewhere"], ["longer", 81_234, "81234", "elsewhere"]]) {
+  for (const [when, claims] of [["ours is put there", 1], ["others come and go", 6]]) {
+    const replaced = { inPlace: false, text: `${OURS}\n`, state: "elsewhere" };
+    const written = { inPlace: true, text, state };
+
+    test(`0.5.5 writes its pid, ${length}, into the owner it has emptied after ${when}: replaced, it is not lost`, () => {
+      assert.deepEqual(writtenLate(world().dir, claims, pid, byName), replaced);
+    });
+
+    test(`0.5.5 writes its pid, ${length}, into the owner it has emptied after ${when}: written in place, it keeps the archive`, () => {
+      const { dir } = world();
+      assert.deepEqual(writtenLate(dir, claims, pid, byName, (fn) => withFs(notOnto(dir), fn)), written);
+    });
+
+    // Whether the rename is refused is up to the system here: either way it is one of the two.
+    test(`0.5.5 writes its pid, ${length}, into the owner it has open after ${when}`, () => {
+      const out = writtenLate(world().dir, claims, pid, (owner) => ({ fd: openSync(owner, "w") }));
+      assert.deepEqual(out, out.inPlace ? written : replaced);
+      if (process.platform !== "win32") assert.equal(out.inPlace, false);
+    });
+  }
+}
 
 test("an owner that may not be replaced: what it said is kept beside it", () => {
   const { dir } = world();
   writeFileSync(join(dir, "owner"), String(DEAD));
-  withFs({ renameSync: (real) => (from, to) => {
-    if (to === join(dir, "owner")) throw refused("EPERM");
-    return real(from, to);
-  } }, () => claimOwner(dir));
+  withFs(notOnto(dir), () => claimOwner(dir));
   comeAndGone(dir);
   assert.equal(ownerState(dir), "uncertain");
 });
@@ -324,68 +371,79 @@ test("what is kept of an older owner is left out of the totals, and removed once
 
 const oldOnes = (dir) => readdirSync(dir).filter((name) => name.startsWith("owner.old-")).map((name) => join(dir, name));
 
-test("0.5.5 and this version take turns 500 times: the older owners kept do not pile up", () => {
-  const { dir } = world();
-  const owner = join(dir, "owner");
-  const texts = [String(DEAD), String(DEAD - 1), ""];
-  for (let i = 0; i < 500; i += 1) {
-    writeFileSync(owner, texts[i % 3]);
-    claimOwner(dir);
-  }
-  // Empty ones of the last minute stay: 0.5.5 may be writing into one.
-  assert.deepEqual(oldOnes(dir).map((file) => readFileSync(file, "utf8")).filter(Boolean).sort(), [String(DEAD - 1), String(DEAD)]);
-  for (const file of oldOnes(dir)) if (!readFileSync(file, "utf8")) utimesSync(file, new Date(), new Date(Date.now() - 120_000));
-  writeFileSync(owner, "");
+const stamp = (file, ms) => utimesSync(file, ms / 1000, ms / 1000);
+/** 0.5.5 wrote `text` at the time `ms`, and this version takes over: what it said is kept, with that time. */
+function claimOver(dir, text, ms) {
+  writeFileSync(join(dir, "owner"), text);
+  stamp(join(dir, "owner"), ms);
   claimOwner(dir);
-  assert.equal(oldOnes(dir).length, 3);
-  comeAndGone(dir);
-  assert.equal(ownerState(dir), "uncertain");
-  assert.equal(leftByOldVersion(dir), true);
-});
+}
+/** A whole number of 10 seconds, an hour ago: every file system keeps it as it is. */
+const EARLIER = Math.floor((Date.now() - HOUR) / 10_000) * 10_000;
+
+for (const [times, step] of [["each a little later", 100], ["all at the same time, as a coarse clock has it", 0]]) {
+  test(`0.5.5 and this version take turns 500 times, ${times}: the older owners kept do not pile up`, () => {
+    const { dir } = world();
+    const texts = [String(DEAD), String(DEAD - 1), ""];
+    const now = Date.now;
+    let clock = EARLIER;
+    Date.now = () => clock;
+    try {
+      for (let i = 0; i < 500; i += 1) claimOver(dir, texts[i % 3], (clock += step));
+      const said = oldOnes(dir).map((file) => readFileSync(file, "utf8"));
+      // Empty ones of the last minute stay: 0.5.5 may be writing into one.
+      assert.equal(said.filter((text) => !text).length, 166);
+      // At the same time, which of two stays goes by their names: at times both.
+      const pids = said.filter(Boolean).sort();
+      assert.deepEqual(step ? pids : [...new Set(pids)], [String(DEAD - 1), String(DEAD)]);
+      for (const text of texts) claimOver(dir, text, (clock += 120_000));
+      assert.deepEqual(oldOnes(dir).map((file) => readFileSync(file, "utf8")).sort(), ["", String(DEAD - 1), String(DEAD)]);
+      comeAndGone(dir);
+      assert.equal(ownerState(dir), "uncertain");
+      assert.equal(leftByOldVersion(dir), true);
+    } finally {
+      Date.now = now;
+    }
+  });
+}
 
 test("of older owners that say the same the latest stays, and so the archive stays as long", () => {
   const { dir } = world();
-  writeFileSync(join(dir, "owner"), String(DEAD));
-  claimOwner(dir);
+  const times = () => oldOnes(dir).map((file) => statSync(file).mtimeMs).sort();
+  claimOver(dir, String(DEAD), EARLIER);
   const [first] = oldOnes(dir);
-  utimesSync(first, 1, 1);
-  writeFileSync(join(dir, "owner"), String(DEAD));
-  claimOwner(dir);
-  assert.equal(oldOnes(dir).length, 1);
-  assert.ok(statSync(oldOnes(dir)[0]).mtimeMs > 1000);
+  claimOver(dir, String(DEAD), EARLIER + 10_000);
+  assert.deepEqual(times(), [EARLIER + 10_000]);
+  assert.equal(existsSync(first), false);
   // A clock put back: the one kept has the later time.
-  const later = new Date(Date.now() + 3_600_000);
   const [kept] = oldOnes(dir);
-  utimesSync(kept, later, later);
-  for (let i = 0; i < 5; i += 1) {
-    writeFileSync(join(dir, "owner"), String(DEAD));
-    claimOwner(dir);
-  }
+  for (let i = 5; i > 0; i -= 1) claimOver(dir, String(DEAD), EARLIER - i * 10_000);
   assert.ok(oldOnes(dir).includes(kept));
-  assert.equal(oldOnes(dir).length, 2);
+  assert.deepEqual(times(), [EARLIER - 10_000, EARLIER + 10_000]);
 });
 
-test("0.5.5 is writing its pid into an owner that was put aside, others come and go meanwhile: it is not lost", () => {
-  const { dir } = world();
-  const fd = openSync(join(dir, "owner"), "w");
-  claimOwner(dir);
-  for (let i = 0; i < 5; i += 1) {
-    writeFileSync(join(dir, "owner"), "");
-    claimOwner(dir);
-  }
-  writeSync(fd, String(process.ppid));
-  closeSync(fd);
-  comeAndGone(dir);
-  assert.equal(ownerState(dir), "elsewhere");
-});
+for (const [name, left] of [["00000000", 1], ["ffffffff", 2]]) {
+  test(`of two older owners that say the same at the same time the one with the last name stays, and at least one (owner.old-${name} is there)`, () => {
+    const { dir } = world();
+    const there = join(dir, `owner.old-${name}`);
+    writeFileSync(there, String(DEAD));
+    stamp(there, EARLIER);
+    claimOver(dir, String(DEAD), EARLIER);
+    assert.equal(oldOnes(dir).length, left);
+    assert.equal(existsSync(there), left === 2);
+    comeAndGone(dir);
+    assert.equal(ownerState(dir), "uncertain");
+    // The next one, a moment later, leaves only itself.
+    claimOver(dir, String(DEAD), EARLIER + 10_000);
+    assert.deepEqual(oldOnes(dir).map((file) => statSync(file).mtimeMs), [EARLIER + 10_000]);
+  });
+}
 
 test("written in place each time: one record of it", () => {
   const { dir } = world();
-  withFs({ renameSync: (real) => (from, to) => {
-    if (to === join(dir, "owner")) throw refused("EPERM");
-    return real(from, to);
-  } }, () => {
+  withFs(notOnto(dir), () => {
     for (let i = 0; i < 4; i += 1) {
+      for (const file of oldOnes(dir)) stamp(file, EARLIER); // those before are older, however coarse the clock
       writeFileSync(join(dir, "owner"), String(DEAD));
       claimOwner(dir);
     }
