@@ -201,7 +201,7 @@ test("archive: ended sessions exclude open ones; upkeep deletes only with keep-d
     const result = archiveUpkeep(readSettings({ STRATA_SHADOW_DIR: root, STRATA_ARCHIVE_KEEP_DAYS: "3" }, {}), { warn() {}, info() {} });
     assert.equal(result.removed.sessions, 2);
     assert.ok(existsSync(join(root, "fresh1")) && !existsSync(join(root, "ended1")));
-    assert.deepEqual(purgeSessions([]), { sessions: 0, files: 0, bytes: 0, incomplete: 0 });
+    assert.deepEqual(purgeSessions([]), { sessions: 0, files: 0, bytes: 0, incomplete: 0, kept: 0, cut: 0 });
     assert.equal(archiveRootFor({ archiveDir: root }), root);
   } finally {
     rmSync(root, { recursive: true, force: true });

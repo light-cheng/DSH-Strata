@@ -15,7 +15,8 @@
   "purge": {
     "warning": "/strata purge 会删除本会话的全部本地存档文件，且无法撤销：对话里已有的折叠和卡片不受影响，但它们的原文再也无法从存档还原（DSH 会话日志里仍有原始事件）。",
     "confirm": "确定要删除，请发送：/strata purge confirm",
-    "done": "已删除本会话的 {files} 个存档文件（{mb} MB）。对话里已有的折叠和卡片不受影响，但它们的原文再也无法从存档还原（DSH 会话日志里仍有原始事件）。"
+    "done": "已删除本会话的 {files} 个存档文件（{mb} MB）。对话里已有的折叠和卡片不受影响，但它们的原文再也无法从存档还原（DSH 会话日志里仍有原始事件）。",
+    "keptOthers": "保留了这个文件夹里的 {files} 个文件：它们属于别的会话，或分不清是不是本会话的。"
   },
   "searchUsage": "用法：/strata search <关键词>",
   "unknown": "未知的子命令“{verb}”。",
@@ -160,7 +161,11 @@
     "followBlockedAlt": "备选：/strata purge ended，它会清理全部已结束会话的存档（已归档的除外），不只是这几个。"
   },
   "purgeEnded": {
+    "openUnknown": "没有删除任何存档：现在读不到 DSH 打开着哪些会话，分不清哪些已经结束。请稍后再试。",
+    "keptOld": "保留了 {sessions} 个旧版 Strata（0.5.5 或更早）留下的存档：旧版记的进程号可能不准，24 小时内动过的，或可能还有 DSH 开着的，先不删。确认没有 DSH 开着它们，可以自己到存档目录删掉对应的文件夹。",
     "warning": "/strata purge ended 会删除已结束会话的本地存档：{sessions} 个会话，{mb} MB（不含本会话、本进程里打开的会话、另一个仍在运行的 DSH 正在写的会话，以及 DSH 里已归档的会话），且无法撤销。之后再打开这些会话，它们的折叠和卡片原文无法从存档还原（DSH 会话日志里仍有原始事件）。",
+    "oldVersion": "要删除的存档中，有 {sessions} 个由 0.5.5 或更早的版本留下，分不清是否还有旧版 DSH 开着这些会话。清理前先关掉旧版 DSH。",
+    "oldUnseen": "保留了 {sessions} 个由 0.5.5 或更早的版本留下的存档：还没有提示过你，或者提示之后有变动。请先发送 {command} 看提示，再确认。",
     "confirm": "确定要删除，请发送：/strata purge ended confirm",
     "done": "已删除 {sessions} 个已结束会话的存档：{files} 个文件，{mb} MB。",
     "none": "没有可清理的已结束会话存档。",
@@ -169,6 +174,7 @@
     "keptArchived": "已保留：{sessions} 个 DSH 里已归档的会话。",
     "keptUnknown": "已保留：{sessions} 个读不到 DSH 归档状态的会话（这个 profile 没有会话归档功能，或还没准备好）。",
     "includeArchived": "要连它们一起清理：/strata purge ended archived",
+    "kept": "已保留：{sessions} 个会话的存档，删除时发现它正在使用或刚有改动。",
     "incomplete": "有 {sessions} 个存档没删干净（有文件或文件夹删不掉），已原样保留，之后可以再清理。"
   },
   "purgeUsage": "用法：/strata purge [confirm] · /strata purge ended [confirm] · /strata purge ended archived [confirm]。没有删除任何东西。",

@@ -133,7 +133,7 @@ test("archive upkeep never deletes a session this process owns, however long it 
   const gone = join(archive, "session-gone");
   for (const [dir, owner] of [[mine, process.pid], [gone, 999_999_999]]) {
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, "owner"), String(owner));
+    writeFileSync(join(dir, "owner"), `${owner}\n`);
     const file = join(dir, "cut-1-aaaaaaaa.txt");
     writeFileSync(file, shadowFileBody(dir, "old"));
     utimesSync(file, 1, 1);

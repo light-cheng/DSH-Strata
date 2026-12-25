@@ -1,12 +1,13 @@
 // Writer processes for atomic-owner.test.mjs and atomic-index.test.mjs.
 // argv: role, session folder, session key. Sends "go" once it is writing.
 import "../../helpers/isolated-home.mjs";
-import { unlinkSync, writeFileSync } from "node:fs";
+import fs, { unlinkSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 
 const [role, dir, key] = process.argv.slice(2);
 // Never outlive the test run.
-setTimeout(() => process.exit(3), 60_000).unref();
+setTimeout(() => process.exit(3), 600_000).unref();
 process.on("disconnect", () => process.exit(0));
 
 /** Loop in slices, so messages and the timers above still run. */
@@ -42,10 +43,42 @@ if (role === "owner-engine") {
   // A whole run of distinct cards, then report and exit (card-index-concurrent.test.mjs).
   const { recordCard } = await import("../../../lib/archive.js");
   const count = Number(process.argv[5] || 300);
+  if (process.argv[6] === "nosync") {
+    fs.fsyncSync = () => {};
+    syncBuiltinESMExports();
+  }
   process.send("go");
   await new Promise((resolve) => process.once("message", resolve));
   for (let i = 0; i < count; i += 1) recordCard(dir, `cut-${key}-${i}`, { seqs: [i], toolCallIds: [`call-${key}-${i}`] });
   process.send("done", () => process.exit(0));
+} else if (role === "cards-steady") {
+  // Distinct cards one after another until told to stop, then report how many and exit (card-index-aside.test.mjs).
+  // The index is slow to read, as on a busy disk: the folder can go before the read and be back after it.
+  const { recordCard } = await import("../../../lib/archive.js");
+  const { pause } = await import("../../../lib/atomic.js");
+  const open = fs.openSync;
+  fs.openSync = (path, ...rest) => {
+    if (path !== join(dir, "cards.json")) return open(path, ...rest);
+    pause(2);
+    try {
+      return open(path, ...rest);
+    } finally {
+      pause(2);
+    }
+  };
+  // Nobody pulls the plug here, and waiting for a shared disk takes most of the time.
+  fs.fsyncSync = () => {};
+  syncBuiltinESMExports();
+  let stop = false;
+  let i = 0;
+  process.once("message", () => (stop = true));
+  process.send("go");
+  while (!stop) {
+    recordCard(dir, `cut-${key}-${i}`, { seqs: [i], toolCallIds: [] });
+    i += 1;
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  process.send(i, () => process.exit(0));
 } else if (role === "cards-last") {
   // One card while another process holds the lock, then exit normally when told (card-index-concurrent.test.mjs).
   const { recordCard } = await import("../../../lib/archive.js");
@@ -58,5 +91,8 @@ if (role === "owner-engine") {
   process.send("go");
   setInterval(() => {}, 1_000);
   // Told a number of ms: gives the lock up that much later, and stays alive.
-  process.on("message", (ms) => setTimeout(() => unlinkSync(join(dir, "cards.json.lock")), Number(ms)));
+  process.on("message", (ms) => setTimeout(() => {
+    unlinkSync(join(dir, "cards.json.lock"));
+    process.send("free");
+  }, Number(ms)));
 }

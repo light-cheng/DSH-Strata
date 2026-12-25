@@ -5,7 +5,8 @@ import { createBudget } from "./lib/budget.js";
 import { pageConfig, setPageConfig, readSettings } from "./lib/settings.js";
 import { checkSettingsReset, profileDirOf } from "./lib/reset.js";
 import { profileName, stateDir } from "./lib/state.js";
-import { archiveRootFor, archiveTotals, endedArchives, purgeSessions, sweepArchiveTemps } from "./lib/archive.js";
+import { openSessions } from "./lib/open-sessions.js";
+import { archiveRootFor, archiveTotals, endedArchives, purgeSessions, recoverAside, sweepArchiveTemps } from "./lib/archive.js";
 import { sweepTemps } from "./lib/atomic.js";
 import { pidAlive } from "./lib/owner.js";
 import { followDeletedSessions, onRootConfirmed } from "./lib/follow.js";
@@ -266,14 +267,18 @@ const UPKEEP_MS = 6 * 60 * 60 * 1000;
  * with archiveKeepDays > 0 (off by default) delete archives of ended sessions
  * untouched for that many days. Sessions archived in DSH expire like any other:
  * the user who sets keep-days asked for it (only `/strata purge ended` keeps
- * archived sessions). Also removes temp files of exited processes.
+ * archived sessions). Also removes temp files of exited processes. `ctx`: where
+ * DSH's open sessions are read (lib/open-sessions.js).
  */
-export function archiveUpkeep(settings = readSettings(), logger = undefined, now = Date.now()) {
+export function archiveUpkeep(settings = readSettings(), logger = undefined, now = Date.now(), ctx = undefined) {
   const root = archiveRootFor(settings);
   const result = { root, removed: null, totals: null, overCap: false };
+  recoverAside(root);
   if (settings.archiveKeepDays > 0) {
-    // Upkeep cannot see which sessions this process has open: keep every one it owns.
-    const rows = endedArchives(root, { olderThanMs: settings.archiveKeepDays * DAY, now, keepOwnedHere: true });
+    // Keeps what DSH has open, and until this process exits what it has had open.
+    // When DSH's list cannot be read, the next upkeep does it.
+    const open = ctx ? openSessions(ctx) : { known: true, names: undefined };
+    const rows = open.known ? endedArchives(root, { open: open.names, olderThanMs: settings.archiveKeepDays * DAY, now, keepOwnedHere: true }) : [];
     if (rows.length) {
       result.removed = purgeSessions(rows);
       logger?.info?.(`strata: 已删除 ${result.removed.sessions} 个超过 ${settings.archiveKeepDays} 天未使用的会话存档（${(result.removed.bytes / 1048576).toFixed(1)} MB）。`);
@@ -348,7 +353,7 @@ export default class StrataGate {
       if (Date.now() - lastUpkeep < UPKEEP_MS - 60_000) return;
       lastUpkeep = Date.now();
       try {
-        archiveUpkeep(readSettings(), ctx.logger);
+        archiveUpkeep(readSettings(), ctx.logger, Date.now(), ctx);
       } catch {}
       follow();
     };

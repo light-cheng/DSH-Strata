@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 
 const { claimSourceFolder, recordSessionSource, followDeletedSessions, followNotice, formatDay, massBlocked, onRootConfirmed, readSource, SOURCE_FILE, MISSING_FILE, STATE_FILE, RECHECK_MS, MASS_WAIT_MS, resetFollowState } = await import("../lib/follow.js");
+const { shadowFileBody } = await import("../shadow.js");
 const { ownerState, purgeSessions } = await import("../lib/archive.js");
 
 const base = mkdtempSync(join(tmpdir(), "strata-follow-"));
@@ -86,16 +87,16 @@ function world({ backend = "jsonl" } = {}) {
     /** The same archive folder seen from a DSH whose session service is gone. */
     noService: { logger: ctx.logger, get: () => undefined },
     /** A DSH session on disk plus its Strata archive (as a past process left it). */
-    session(id, { cwd, owner = 999999 } = {}) {
+    session(id, { cwd, owner = 999999999 } = {}) {
       const log = logPathOf(id, cwd);
       mkdirSync(join(log, ".."), { recursive: true });
       writeFileSync(log, "{}\n");
       const key = id.replace(/[^A-Za-z0-9_-]/g, "");
       const archive = join(archiveRoot, key);
       mkdirSync(archive, { recursive: true });
-      writeFileSync(join(archive, "fold-f1.json"), "{}");
-      writeFileSync(join(archive, "cut-1-0123abcd.txt"), "text");
-      writeFileSync(join(archive, "owner"), String(owner));
+      writeFileSync(join(archive, "fold-f1.json"), JSON.stringify({ session: id }));
+      writeFileSync(join(archive, "cut-1-0123abcd.txt"), shadowFileBody(id, "text"));
+      writeFileSync(join(archive, "owner"), `${owner}\n`);
       return { id, key, log, archive, sessionDir: join(log, "..") };
     },
     deleteSession(s) { rmSync(s.sessionDir, { recursive: true, force: true }); },
@@ -163,6 +164,10 @@ test("source: no sessionPersistence or no config.root → nothing recorded", asy
 test("source: a session id with special characters is located through DSH, not guessed", async () => {
   resetFollowState();
   const w = world();
+  // A folder of its own from the start: a text's first line has no spaces, so later nothing could tell "d e" from "de".
+  const dir = join(w.archiveRoot, "abcde");
+  mkdirSync(dir, { recursive: true });
+  claimSourceFolder("a.b:c~d e", dir, w.sessionsRoot);
   const s = await tracked(w, "a.b:c~d e");
   assert.equal(s.key, "abcde");
   assert.match(readSource(s.archive).sessionDir, /a\.b~003Ac~007Ed~0020e$/);
@@ -173,17 +178,18 @@ test("source: a session id with special characters is located through DSH, not g
   assert.ok(!existsSync(s.archive));
 });
 
-test("source: two ids that sanitize to the same archive folder → the folder is never followed", async () => {
+test("source: another id with the same folder name neither takes the folder nor changes it", async () => {
   resetFollowState();
   const w = world();
+  await tracked(w, "sess-stay");
   const s = await tracked(w, "x.y");
-  const other = w.session("xy");
-  await recordSessionSource(w.ctx, "xy", other.archive);
-  assert.equal(readSource(s.archive), null, "conflicting source is dropped");
+  const before = readFileSync(join(s.archive, SOURCE_FILE), "utf8");
+  assert.deepEqual(await recordSessionSource(w.ctx, "xy", s.archive), { written: false, reason: "other" });
+  assert.equal(readFileSync(join(s.archive, SOURCE_FILE), "utf8"), before);
   w.deleteSession(s);
   await w.sweep(1_000);
   await w.sweep(1_000 + RECHECK_MS + 1);
-  assert.ok(existsSync(join(s.archive, "cut-1-0123abcd.txt")));
+  assert.ok(!existsSync(s.archive), "still followed");
 });
 
 // ------------------------------------------------------------------ follow-delete
@@ -321,9 +327,10 @@ test("shared archiveDir: only archives from the current root are followed", asyn
   const sb = b.session("sess-sb");
   const sharedDir = join(a.archiveRoot, sb.key);
   mkdirSync(sharedDir, { recursive: true });
-  writeFileSync(join(sharedDir, "cut-1-0123abcd.txt"), "text");
-  writeFileSync(join(sharedDir, "owner"), "999999");
+  writeFileSync(join(sharedDir, "cut-1-0123abcd.txt"), shadowFileBody("sess-sb", "text"));
+  writeFileSync(join(sharedDir, "owner"), "999999999\n");
   assert.equal((await recordSessionSource(b.ctx, "sess-sb", sharedDir)).written, true);
+  assert.equal(readSource(sharedDir).root, b.sessionsRoot, "only the root keeps it");
   a.deleteSession(fromA);
   await a.sweep(1_000);
   const r = await a.sweep(1_000 + RECHECK_MS + 1);
@@ -883,29 +890,22 @@ test("ocr 11: a timer that just turned mass is not deleted in that look; it is i
   assert.ok(!existsSync(gone[0].archive), "the next good look deletes it (7 days counted)");
 });
 
-test("ocr 12: a folder is claimed when first used; a different id there is a conflict before any DSH lookup", async () => {
+test("ocr 12: a folder is claimed when first used; a different id there is told so before any DSH lookup", async () => {
   resetFollowState();
   const w = world();
   // xy uses the folder first, before DSH has its log.
   const dir = join(w.archiveRoot, "xy");
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "cut-1-0123abcd.txt"), "xy text");
   claimSourceFolder("xy", dir, w.sessionsRoot);
-  const s = w.session("x.y");
-  const out = await recordSessionSource(w.ctx, "x.y", dir);
-  assert.equal(out.reason, "conflict");
-  assert.equal(readSource(dir), null);
-  // The other order: x.y recorded, then xy's first save claims synchronously, with DSH never answering.
+  w.session("x.y");
+  assert.equal((await recordSessionSource(w.ctx, "x.y", dir)).reason, "other");
+  assert.equal(JSON.parse(readFileSync(join(dir, SOURCE_FILE), "utf8")).sessionId, "xy");
+  // The other order: x.y recorded, then xy asks synchronously, with DSH never answering.
   const w2 = world();
   const s2 = await tracked(w2, "a.b");
   w2.hookStat(() => new Promise(() => {}));
-  claimSourceFolder("ab", s2.archive);
-  assert.equal(readSource(s2.archive), null, "conflict right away");
-  w2.hookStat(null);
-  w2.deleteSession(s2);
-  await w2.sweep(1_000);
-  await w2.sweep(1_000 + 2 * RECHECK_MS);
-  assert.ok(kept(s2));
+  assert.equal(claimSourceFolder("ab", s2.archive), "other");
+  assert.equal(readSource(s2.archive).sessionId, "a.b");
 });
 
 test("ocr 13: a failed last check discards this look's time; a look one minute later does not delete", async () => {
@@ -976,7 +976,7 @@ test("ocr 16: ownerState tells free, here, elsewhere and uncertain; uncertain ow
   const d = join(w.archiveRoot, "own");
   mkdirSync(d);
   assert.equal(ownerState(d), "free", "no owner file");
-  writeFileSync(join(d, "owner"), "999999");
+  writeFileSync(join(d, "owner"), "999999999\n");
   assert.equal(ownerState(d), "free", "a pid that is gone");
   writeFileSync(join(d, "owner"), String(process.pid));
   assert.equal(ownerState(d), "here");
@@ -987,7 +987,7 @@ test("ocr 16: ownerState tells free, here, elsewhere and uncertain; uncertain ow
     assert.equal(ownerState(d), "uncertain", JSON.stringify(junk));
   }
   if (canChmod) {
-    writeFileSync(join(d, "owner"), "999999");
+    writeFileSync(join(d, "owner"), "999999999\n");
     chmodSync(join(d, "owner"), 0o000);
     assert.equal(ownerState(d), "uncertain", "unreadable");
     chmodSync(join(d, "owner"), 0o600);
@@ -1019,24 +1019,24 @@ async function withEngine(w, fn) {
 const toolEvent = (id, text = "raw tool text") => ({ type: "tool/result", data: { message: { toolCallId: id, content: text }, turn: 1 } });
 const settle = () => new Promise((r) => setTimeout(r, 20));
 
-test("entry: raw capture claims the folder; a sanitize twin that only saved raw text is a conflict", async () => {
+test("entry: raw capture of a sanitize twin goes to a folder of its own", async () => {
   resetFollowState();
   const w = world();
+  await tracked(w, "sess-stay");
   const s = await tracked(w, "x.y");
+  const before = readdirSync(s.archive).sort();
+  let path;
   await withEngine(w, async (engine) => {
-    const record = engine.captureOne({ id: "xy" }, toolEvent("t-xy-1"));
-    assert.equal(record.ok, true, "the capture itself still works");
+    path = engine.captureOne({ id: "xy" }, toolEvent("t-xy-1")).path;
     await settle();
   });
-  assert.equal(readSource(s.archive), null, "x.y's archive is no longer followed");
+  assert.match(path, /[\\/]xy-[0-9a-f]{8}[\\/]raw-/);
+  assert.deepEqual(readdirSync(s.archive).sort(), before);
   w.deleteSession(s);
-  resetFollowState();
-  const anchor = await tracked(w, "sess-e1anchor");
-  for (let i = 0; i < 12; i++) await tracked(w, `sess-e1f${i}`);
   await w.sweep(1_000);
   await w.sweep(1_000 + 2 * RECHECK_MS);
-  assert.ok(existsSync(join(s.archive, readdirSync(s.archive).find((n) => n.startsWith("raw-")))), "xy's raw text survives");
-  assert.ok(anchor);
+  assert.ok(!existsSync(s.archive), "x.y's archive still follows");
+  assert.ok(existsSync(path), "xy's raw text survives");
 });
 
 test("entry: raw capture of the same id under another root marks a conflict", async () => {
@@ -1306,7 +1306,7 @@ test("r2 12: an archive taken during the last stat has its timer cancelled", asy
   await w.sweep(1_000 + 25 * HOUR);
   w.hookStat(null);
   assert.ok(!existsSync(join(a.archive, MISSING_FILE)), "cancelled, not written back");
-  writeFileSync(join(a.archive, "owner"), "999999");
+  writeFileSync(join(a.archive, "owner"), "999999999\n");
   await w.sweep(1_000 + 25 * HOUR + 60_000);
   assert.ok(kept(a));
 });
@@ -1379,24 +1379,28 @@ test("r2 14: a profile that is explicitly not JSONL is only off, and blocks nobo
 test("r2 15: a removed or replaced folder resets the engine's claim and source caches", async () => {
   resetFollowState();
   const w = world();
-  const s = w.session("x.y");
+  w.session("sess-r15");
+  const archive = join(w.archiveRoot, "sess-r15");
+  rmSync(archive, { recursive: true });
   await withEngine(w, async (engine) => {
-    engine.captureOne({ id: "x.y" }, toolEvent("t-r15-1"));
-    await settle();
-    assert.equal(readSource(s.archive)?.sessionId, "x.y");
+    const save = async (id, call) => {
+      const { path } = engine.captureOne({ id }, toolEvent(call));
+      await settle();
+      return path;
+    };
+    await save("sess-r15", "t-r15-1");
+    assert.equal(readSource(archive)?.sessionId, "sess-r15");
     // Purged by hand; the same session saves again.
-    rmSync(s.archive, { recursive: true, force: true });
-    engine.captureOne({ id: "x.y" }, toolEvent("t-r15-2"));
-    await settle();
-    assert.equal(readSource(s.archive)?.sessionId, "x.y", "recorded again");
-    // Removed again, and a sanitize twin claims the recreated folder first.
-    rmSync(s.archive, { recursive: true, force: true });
-    mkdirSync(s.archive, { recursive: true });
-    assert.equal(claimSourceFolder("xy", s.archive, w.sessionsRoot), "ok");
-    engine.captureOne({ id: "x.y" }, toolEvent("t-r15-3"));
-    await settle();
+    rmSync(archive, { recursive: true, force: true });
+    await save("sess-r15", "t-r15-2");
+    assert.equal(readSource(archive)?.sessionId, "sess-r15", "recorded again");
+    // Removed again, and a twin claims the recreated folder first.
+    rmSync(archive, { recursive: true, force: true });
+    mkdirSync(archive, { recursive: true });
+    assert.equal(claimSourceFolder("sess-r.15", archive, w.sessionsRoot), "ok");
+    assert.match(await save("sess-r15", "t-r15-3"), /sess-r15-[0-9a-f]{8}/);
   });
-  assert.equal(readSource(s.archive), null, "the twin's claim is seen: conflict");
+  assert.deepEqual(readdirSync(archive), [SOURCE_FILE], "the twin's folder is left alone");
 });
 
 test("r2 16: the notice leaves out sessions that are back, and gives no advice when the root cannot be read", async () => {
@@ -1559,4 +1563,54 @@ test("r3 2: service retries stop when asked and never keep the process alive", a
   const out = spawnSync(process.execPath, ["--input-type=module", "-e", code], { timeout: 15_000 });
   assert.equal(out.status, 0, String(out.stderr));
   assert.ok(Date.now() - t < 10_000, "the process exits without waiting for the retry timer");
+});
+
+/** Call `step` right after the last check before a delete has asked whether the session is loaded. */
+function atLastCheck(w, step) {
+  let calls = 0;
+  w.hookLoaded((id) => {
+    if (new Error().stack.includes("lastCheck")) step(id, ++calls);
+    return undefined;
+  });
+}
+
+test("written to between the last check and the delete, by a process that is gone again: kept", async () => {
+  for (const change of [(s) => writeFileSync(join(s.archive, "cut-2-0123abcd.txt"), "new"), (s) => rmSync(join(s.archive, MISSING_FILE))]) {
+    resetFollowState();
+    const w = world();
+    const stay = await tracked(w, "sess-stay");
+    const s = await tracked(w, "sess-race");
+    w.deleteSession(s);
+    await w.sweep(1_000);
+    let calls = 0;
+    atLastCheck(w, (id, call) => {
+      calls = call;
+      if (call === 1) change(s);
+    });
+    const report = await w.sweep(1_000 + RECHECK_MS + 1);
+    assert.ok(calls >= 1);
+    assert.equal(report.deleted, 0);
+    assert.ok(existsSync(join(s.archive, "cut-1-0123abcd.txt")));
+    assert.ok(existsSync(stay.archive));
+  }
+});
+
+test("a check that fails after an archive was kept stops the look: nothing more is deleted, no time counts", async () => {
+  resetFollowState();
+  const w = world();
+  for (let i = 0; i < 10; i += 1) await tracked(w, `sess-stay-${i}`);
+  const gone = [await tracked(w, "sess-g1"), await tracked(w, "sess-g2")];
+  for (const s of gone) w.deleteSession(s);
+  await w.sweep(1_000);
+  const timers = () => gone.map((s) => readFileSync(join(s.archive, MISSING_FILE), "utf8"));
+  const before = timers();
+  // The first archive changes, so it is kept; the session list fails at the check after that, and is back for the next archive.
+  atLastCheck(w, (id, call) => {
+    if (call === 1) writeFileSync(join(gone[0].archive, "cut-2-0123abcd.txt"), "new");
+    if (call === 2) throw new Error("registry");
+  });
+  const report = await w.sweep(1_000 + RECHECK_MS + 1);
+  assert.equal(report.deleted, 0);
+  assert.equal(report.kept, "io-error");
+  assert.deepEqual(timers(), before);
 });
