@@ -6,6 +6,7 @@
 import "./helpers/isolated-home.mjs";
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import os, { tmpdir } from "node:os";
@@ -34,7 +35,8 @@ const { followDeletedSessions, recordSessionSource } = await import("../lib/foll
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
-const DEAD = 999_999_999;
+// Not one that begins with the pid of this process or its parent (they can be small in a container).
+const DEAD = [999_999_999, 888_888_888, 777_777_777].find((pid) => ![process.pid, process.ppid].some((real) => String(pid).startsWith(String(real))));
 /** `owner` as this version leaves it; 0.5.5 writes no line end. */
 const GONE = `${DEAD}\n`;
 // The computer was started an hour ago, unless a test says otherwise.
@@ -134,15 +136,17 @@ function purge(w, words, language = "en") {
 
 /** A timer that is already due (and its look number), so the next look may delete. */
 function dueTimer(w) {
+  const texts = fs.readdirSync(w.archive).filter((name) => name.endsWith(".txt") || name === "cards.json").sort().map((name) => [name, statSync(join(w.archive, name))]);
+  const files = createHash("sha256").update(texts.map(([name, { size, mtimeMs }]) => `${name}\0${size}\0${mtimeMs}`).join("\n")).digest("hex").slice(0, 16);
   writeFileSync(join(w.archiveRoot, ".follow-state.json"), JSON.stringify({ v: 2, seq: 1, invalidSeq: 0, roots: {}, profiles: {}, folders: {} }));
-  writeFileSync(join(w.archive, "missing.json"), JSON.stringify({ v: 2, since: 1, accrued: 30 * DAY, lastSeen: Date.now() - 1000, seenSeq: 1, startSeq: 1, mass: false, newest: 8e15 }));
+  writeFileSync(join(w.archive, "missing.json"), JSON.stringify({ v: 2, since: 1, accrued: 30 * DAY, lastSeen: Date.now() - 1000, seenSeq: 1, startSeq: 1, mass: false, newest: 8e15, files }));
 }
 
 const CLEANUPS = {
   "size-cap rotation": (w) => rotateShadow({ dir: w.archiveRoot, incomingBytes: 10, protectPath: "", sessionKey: "mine", cap: 100 }),
   // Next to no wait, looked at a minute later (Windows file times can run ahead
   // of Date.now()): only the owner rule stands between the file and the delete.
-  "keep days": (w) => archiveUpkeep({ archiveDir: w.archiveRoot, archiveKeepDays: 1e-12, archiveMaxMB: 0 }, undefined, Date.now() + 60_000),
+  "keep days": (w) => archiveUpkeep({ archiveDir: w.archiveRoot, archiveKeepDays: 1e-12, archiveMaxMB: 0 }, undefined, Date.now() + 60_000, w.ctx),
   "purge ended": (w) => (purge(w, "purge ended"), purge(w, "purge ended confirm")),
   "purge ended archived": (w) => (purge(w, "purge ended archived"), purge(w, "purge ended archived confirm")),
   "follow deleted": async (w) => {
@@ -163,7 +167,7 @@ const CASES = [
   ["an exited pid without a line end, 25 h old, computer started since", DEAD, { ownerAge: 25 * HOUR, fileAge: 25 * HOUR }, false],
   ["an exited pid without a line end, 25 h old, with a newer file", DEAD, { ownerAge: 25 * HOUR, fileAge: HOUR }, true],
   ["an exited pid without a line end, 9 days old, computer running since before", DEAD, { ownerAge: 9 * DAY, fileAge: 9 * DAY, up: 10 * DAY }, "by itself"],
-  ["the same, and a process runs whose pid it begins with", DEAD, { ownerAge: 9 * DAY, fileAge: 9 * DAY, up: 10 * DAY, running: 9999 }, true],
+  ["the same, and a process runs whose pid it begins with", DEAD, { ownerAge: 9 * DAY, fileAge: 9 * DAY, up: 10 * DAY, running: Number(String(DEAD).slice(0, 4)) }, true],
   ["an exited process, computer running since before", GONE, { ownerAge: 9 * DAY, fileAge: 9 * DAY, up: 10 * DAY }, false],
   ["a running pid without a line end, 9 days old", process.ppid, { ownerAge: 9 * DAY, fileAge: 9 * DAY }, true],
   ["no owner file", null, {}, false],
@@ -260,7 +264,7 @@ test("an owner whose process cannot be checked is in use for every cleanup, howe
 });
 
 test("ownerState: the four answers", async () => {
-  for (const [owner, ages, state] of [[process.pid, {}, "here"], [process.ppid, {}, "elsewhere"], [GONE, {}, "free"], [DEAD, {}, "uncertain"], [null, {}, "free"], ["", {}, "uncertain"], ["", { ownerAge: 25 * HOUR, fileAge: 25 * HOUR }, "free"]]) {
+  for (const [owner, ages, state] of [[`${process.pid}\n`, {}, "here"], [process.pid, {}, "uncertain"], [process.ppid, {}, "elsewhere"], [GONE, {}, "free"], [DEAD, {}, "uncertain"], [null, {}, "free"], ["", {}, "uncertain"], ["", { ownerAge: 25 * HOUR, fileAge: 25 * HOUR }, "free"]]) {
     assert.equal(ownerState((await world(owner, ages)).archive), state);
   }
   const w = await world(GONE);
@@ -323,7 +327,7 @@ test("a process of another user does not make an old pid look used", async () =>
   const real = process.kill;
   const answer = (code) => {
     process.kill = (pid, signal) => {
-      if (pid === 9 && signal === 0) throw Object.assign(new Error(code), { code });
+      if (pid === Number(String(DEAD)[0]) && signal === 0) throw Object.assign(new Error(code), { code });
       return real.call(process, pid, signal);
     };
     try {
@@ -381,7 +385,7 @@ test("purge ended says before the confirm how many archives 0.5.5 left", async (
         assert.ok(text(await world(DEAD, quiet)).includes(words(1)), `${label}: also after a restart`);
         startedAgo(9 * DAY);
 
-        for (const owner of [GONE, null, ""]) assert.ok(!text(await world(owner, quiet)).includes(any), `${label}: none of 0.5.5`);
+        for (const owner of [GONE, null]) assert.ok(!text(await world(owner, quiet)).includes(any), `${label}: none of 0.5.5`);
         for (const [owner, age] of [[DEAD, {}], [process.ppid, quiet]]) assert.ok(!text(await world(owner, age)).includes(any), `${label}: a kept one is not one to delete`);
 
         // Two old ones to delete, one of this version, one old one that is kept.

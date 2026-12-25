@@ -8,7 +8,7 @@
 // code never writes there.
 import "./helpers/isolated-home.mjs";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -978,7 +978,7 @@ test("ocr 16: ownerState tells free, here, elsewhere and uncertain; uncertain ow
   assert.equal(ownerState(d), "free", "no owner file");
   writeFileSync(join(d, "owner"), "999999999\n");
   assert.equal(ownerState(d), "free", "a pid that is gone");
-  writeFileSync(join(d, "owner"), String(process.pid));
+  writeFileSync(join(d, "owner"), `${process.pid}\n`);
   assert.equal(ownerState(d), "here");
   writeFileSync(join(d, "owner"), String(process.ppid));
   assert.equal(ownerState(d), "elsewhere");
@@ -1604,13 +1604,16 @@ test("a check that fails after an archive was kept stops the look: nothing more 
   await w.sweep(1_000);
   const timers = () => gone.map((s) => readFileSync(join(s.archive, MISSING_FILE), "utf8"));
   const before = timers();
-  // The first archive changes, so it is kept; the session list fails at the check after that, and is back for the next archive.
+  // The first folder changes, though not by use, so it is kept; the session list fails at the check after that, and is back for the next archive.
+  const asked = [];
   atLastCheck(w, (id, call) => {
-    if (call === 1) writeFileSync(join(gone[0].archive, "cut-2-0123abcd.txt"), "new");
+    asked.push(id);
+    if (call === 1) utimesSync(join(gone[0].archive, MISSING_FILE), 1, 1);
     if (call === 2) throw new Error("registry");
   });
   const report = await w.sweep(1_000 + RECHECK_MS + 1);
   assert.equal(report.deleted, 0);
   assert.equal(report.kept, "io-error");
+  assert.deepEqual(asked, ["sess-g1", "sess-g1"]);
   assert.deepEqual(timers(), before);
 });

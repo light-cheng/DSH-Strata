@@ -220,7 +220,7 @@ test("a pid written in place that 0.5.5 has written over is not believed once th
   put(w.dir, "owner", `${DEAD}\n`); // "972" over "8236\n"
   rmSync(join(w.dir, `owner.${process.pid}`));
   // As another process sees it after this one has exited.
-  for (const name of readdirSync(w.dir).filter((entry) => entry.startsWith("owner.old-"))) if (readFileSync(join(w.dir, name), "utf8") === String(process.pid)) put(w.dir, name, String(DEAD - 1));
+  for (const name of readdirSync(w.dir).filter((entry) => entry.startsWith("owner.old-"))) if (readFileSync(join(w.dir, name), "utf8") === `${process.pid}\t`) put(w.dir, name, `${DEAD - 1}\t`);
   assert.equal(ownerState(w.dir), "uncertain");
 });
 

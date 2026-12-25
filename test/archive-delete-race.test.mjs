@@ -365,36 +365,32 @@ test("cleanups in a loop against two writers: everything written is there at the
 
 test("a backup half written when the folder went and came back is finished", () => {
   const w = world();
-  const real = fs.writeFileSync;
-  let moved = false;
-  fs.writeFileSync = (path, ...rest) => {
-    if (String(path).endsWith(".meta.json") && !moved) {
-      moved = true;
-      const aside = join(w.root, "elsewhere");
+  const real = { linkSync: fs.linkSync, mkdirSync: fs.mkdirSync };
+  const aside = join(w.root, "elsewhere");
+  let step = "";
+  fs.linkSync = (from, to) => {
+    if (String(to).endsWith(".meta.json") && !step) {
+      step = "gone";
       fs.renameSync(w.dir, aside);
-      try {
-        return real(path, ...rest);
-      } finally {
-        // Back when the writer comes to make the folder again.
-        const make = fs.mkdirSync;
-        fs.mkdirSync = (...args) => {
-          fs.mkdirSync = make;
-          syncBuiltinESMExports();
-          fs.renameSync(aside, w.dir);
-          return make(...args);
-        };
-        syncBuiltinESMExports();
-      }
     }
-    return real(path, ...rest);
+    return real.linkSync(from, to);
+  };
+  // Back when the writer comes to make the folder again.
+  fs.mkdirSync = (...args) => {
+    if (step === "gone") {
+      step = "back";
+      fs.renameSync(aside, w.dir);
+    }
+    return real.mkdirSync(...args);
   };
   syncBuiltinESMExports();
   try {
     assert.equal(captureToolResult({ dir: w.dir, toolCallId: "half", text: "whole output" }).ok, true);
   } finally {
-    fs.writeFileSync = real;
+    Object.assign(fs, real);
     syncBuiltinESMExports();
   }
+  assert.equal(step, "back");
   assert.equal(A.readArchiveText(w.dir, "half").text, "whole output");
 });
 

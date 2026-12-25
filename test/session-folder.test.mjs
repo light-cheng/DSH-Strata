@@ -379,7 +379,7 @@ test("a hashed folder is followed, expires and is counted like any other", async
   assert.equal(existsSync(dir), false);
   text(dir, "hash.ed", "old");
   utimesSync(join(dir, "cut-1-0123abcd.txt"), 1, 1);
-  archiveUpkeep({ archiveDir: w.archiveRoot, archiveKeepDays: 1, archiveMaxMB: 0 });
+  archiveUpkeep({ archiveDir: w.archiveRoot, archiveKeepDays: 1, archiveMaxMB: 0 }, undefined, Date.now(), { sessions: { list: () => [] } });
   assert.equal(existsSync(dir), false);
 });
 

@@ -95,7 +95,11 @@ for (const command of ["purge ended confirm", "purge ended archived confirm"]) {
   for (const [name, sessions] of [["no service", null], ["no list", { get: () => undefined }], ["a list that throws", { list: () => { throw new Error("no"); } }], ["a list of something else", { list: () => [{}] }], ["no array", { list: () => "sess" }]]) {
     test(`${command}: DSH's open sessions cannot be read (${name}): nothing is deleted, and it says so`, async () => {
       const w = await world({ sessions: sessions ?? {} });
-      if (!sessions) w.ctx.sessions = w.ctx.get("sessions").list;
+      if (!sessions) {
+        const { get } = w.ctx;
+        w.ctx.get = (name) => (name === "sessions" ? undefined : get(name));
+        w.ctx.sessions = undefined;
+      }
       for (const [language, words] of [["en", "Nothing was deleted"], ["zh", "没有删除任何存档"]]) {
         assert.ok(w.purge(command, { language }).includes(words), language);
         assert.ok(w.purge(command.replace(" confirm", ""), { language }).includes(words), language);

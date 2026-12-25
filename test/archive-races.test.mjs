@@ -134,8 +134,13 @@ const THEIRS = { a: card(1), b: card(2), theirs: card(3) };
 test("an index an older Strata is still writing is waited for, not taken for a broken one", () => {
   const { dir } = world();
   const finish = halfWritten(dir, THEIRS);
-  let rebuilt = 0;
-  whileWaiting(finish, () => A.recordCard(dir, "mine", card(4), { rebuild: () => (rebuilt += 1, {}) }), 2);
+  // Put away too early it would come back as a late backup, to the same cards.
+  let away = 0;
+  withFs({ renameSync: (real) => (from, to) => {
+    if (to === `${index(dir)}.bad`) away += 1;
+    return real(from, to);
+  } }, () => whileWaiting(finish, () => A.recordCard(dir, "mine", card(4)), 2));
+  assert.equal(away, 0);
   assert.deepEqual(ids(dir), ["a", "b", "mine", "theirs"]);
   assert.equal(existsSync(`${index(dir)}.bad`), false);
 });
@@ -231,7 +236,7 @@ for (const [name, text] of [["the mixed pids of two older ones", String(DEAD)], 
     comeAndGone(dir);
     assert.equal(ownerState(dir), "uncertain");
     assert.equal(ownerState(dir, { byHand: true }), "uncertain");
-    assert.equal(leftByOldVersion(dir), text === String(DEAD));
+    assert.equal(leftByOldVersion(dir), true);
     // By the same rules as `owner`.
     for (const file of readdirSync(dir)) utimesSync(join(dir, file), 1, 1);
     assert.equal(ownerState(dir), "free");
@@ -385,7 +390,7 @@ test("written in place each time: one record of it", () => {
       claimOwner(dir);
     }
   });
-  assert.deepEqual(oldOnes(dir).map((file) => readFileSync(file, "utf8")).sort(), [String(process.pid), String(DEAD)].sort());
+  assert.deepEqual(oldOnes(dir).map((file) => readFileSync(file, "utf8")).sort(), [`${process.pid}\t`, String(DEAD)].sort());
 });
 
 // ------------------------------------------------------------------ folders taken aside
@@ -417,8 +422,8 @@ test("the folder goes between a backup and its record, and another writer saves 
   const { root, dir } = world();
   const file = join(dir, rawName("call-1"));
   let gone = false;
-  const out = withFs({ writeFileSync: (real) => (path, ...rest) => {
-    if (gone || path !== `${file}.meta.json`) return real(path, ...rest);
+  const out = withFs({ linkSync: (real) => (path, ...rest) => {
+    if (gone || rest[0] !== `${file}.meta.json`) return real(path, ...rest);
     gone = true;
     renameSync(dir, join(root, `.purge-${process.pid}-1-0123abcd.s`));
     try {
@@ -438,15 +443,18 @@ test("a backup whose record cannot be written is taken back, but never another w
   for (const replaced of [false, true]) {
     const { dir } = world();
     const file = join(dir, rawName("call-1"));
-    const out = withFs({ writeFileSync: (real) => (path, ...rest) => {
-      if (path !== `${file}.meta.json`) return real(path, ...rest);
-      if (replaced) {
+    let done = false;
+    const refuse = (real) => (...args) => {
+      if (!args.slice(0, 2).includes(`${file}.meta.json`)) return real(...args);
+      if (replaced && !done) {
+        done = true;
         rmSync(file);
-        real(join(dir, "spare"), ""); // so that the new file gets another inode
-        real(file, "output");
+        writeFileSync(join(dir, "spare"), ""); // so that the new file gets another inode
+        writeFileSync(file, "output");
       }
       throw refused("ENOSPC");
-    } }, () => captureToolResult({ dir, toolCallId: "call-1", text: "output" }));
+    };
+    const out = withFs({ linkSync: refuse, writeFileSync: refuse }, () => captureToolResult({ dir, toolCallId: "call-1", text: "output" }));
     assert.equal(out.ok, false);
     assert.equal(existsSync(file), replaced);
   }

@@ -19,7 +19,7 @@ import { openSessions } from "./lib/open-sessions.js";
 import { archiveRootFor, cardIndexFromLog, recordCard, recoverAside, slashPath } from "./lib/archive.js";
 import { foldersOf } from "./lib/aside.js";
 import { idsInLog, knowSession, olderFolder } from "./lib/folder.js";
-import { claimOwner, intoFolder } from "./lib/owner.js";
+import { claimOwner, intoFolder, isClaimed } from "./lib/owner.js";
 import { readSettings } from "./lib/settings.js";
 import { readArchiveState } from "./lib/retention.js";
 import { callsOf, claimSourceFolder, currentSessionRoot, recordSessionSource } from "./lib/follow.js";
@@ -492,12 +492,34 @@ export default class StrataEngine extends BasicCompactionEngine {
     throw new Error("strata: every folder name for this session is another session's");
   }
 
+  /**
+   * The archive is in use from now on, not only from the first write: cleanups
+   * of other processes go by `owner`. Once per session DSH opens, and as long
+   * as there is no archive (another process may make one) or it could not be claimed.
+   */
+  takeInUse(state, agent) {
+    if (state.key === DEFAULT_KEY) return;
+    state.inUse = false;
+    try {
+      knowSession(state.key, agent.session);
+      state.session = new WeakRef(agent.session);
+      const dir = this.archiveDir(state.key);
+      // Also one a cleanup has aside: made anew, so that the cleanup stops and puts it back.
+      const there = foldersOf(dir).length > 0;
+      if (there) intoFolder(dir, () => {});
+      const older = olderFolder(dir);
+      if (older) intoFolder(older.plain, () => {});
+      state.inUse = there && isClaimed(dir) && (!older || isClaimed(older.plain));
+    } catch {}
+  }
+
   stateFor(agent) {
     const key = sessionKey(agent);
     let state = this.sessionState.get(key);
     if (state) {
       this.sessionState.delete(key);
       this.sessionState.set(key, state);
+      if (!state.inUse || state.session?.deref() !== agent?.session) this.takeInUse(state, agent);
       return state;
     }
     state = {
@@ -510,19 +532,12 @@ export default class StrataEngine extends BasicCompactionEngine {
       approvedCard: null,
       lastPrefix: "",
       lastPrefixTokens: 0,
+      /** The session its archive was last taken in use for, and whether that is done. */
+      session: null,
+      inUse: false,
     };
     this.sessionState.set(key, state);
-    // In use from now on, not only from the first write: cleanups of other processes go by `owner`.
-    if (key !== DEFAULT_KEY) {
-      try {
-        knowSession(key, agent.session);
-        const dir = this.archiveDir(key);
-        // Also one a cleanup has aside: made anew, so that the cleanup stops and puts it back.
-        if (foldersOf(dir).length) intoFolder(dir, () => {});
-        const older = olderFolder(dir);
-        if (older) intoFolder(older.plain, () => {});
-      } catch {}
-    }
+    this.takeInUse(state, agent);
     if (this.sessionState.size > MAX_TRACKED_SESSIONS) {
       for (const [oldKey, old] of this.sessionState) {
         if (this.sessionState.size <= MAX_TRACKED_SESSIONS) break;
