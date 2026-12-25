@@ -131,6 +131,29 @@ test("0.5.5 stops for long in the middle of writing the index that ours replaces
   assert.deepEqual(held(w.dir), []);
 });
 
+test("0.5.5 has the index open when ours takes its place, and empties it only then: its cards are found", { skip: process.platform === "win32" }, () => {
+  const w = world();
+  const file = join(w.dir, "cards.json");
+  put(w.dir, "cards.json", { a: card(1) });
+  let fd;
+  let done = false;
+  withFs({ renameSync: (real) => (from, to) => {
+    if (fd === undefined && String(to) === file) fd = openSync(to, "r+");
+    return real(from, to);
+  }, openSync: (real) => (path, ...rest) => {
+    if (fd !== undefined && !done && String(path) === file) {
+      done = true;
+      fs.ftruncateSync(fd, 0);
+      writeSync(fd, JSON.stringify({ a: card(1), theirs: card(2) }), 0);
+      closeSync(fd);
+    }
+    return real(path, ...rest);
+  } }, () => A.recordCard(w.dir, "one", card(3)));
+  assert.ok(done);
+  assert.deepEqual(Object.keys(index(w)).sort(), ["a", "one", "theirs"]);
+  assert.deepEqual(held(w.dir), []);
+});
+
 test("a purge that could not list the folder forgets no card", () => {
   const w = world();
   text(w, w.dir, STEM, "text");
