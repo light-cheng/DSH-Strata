@@ -35,7 +35,8 @@ const { followDeletedSessions, recordSessionSource } = await import("../lib/foll
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
-const DEAD = 999_999_999;
+// Not one that begins with the pid of this process or its parent (they can be small in a container).
+const DEAD = [999_999_999, 888_888_888, 777_777_777].find((pid) => ![process.pid, process.ppid].some((real) => String(pid).startsWith(String(real))));
 /** `owner` as this version leaves it; 0.5.5 writes no line end. */
 const GONE = `${DEAD}\n`;
 // The computer was started an hour ago, unless a test says otherwise.
@@ -166,7 +167,7 @@ const CASES = [
   ["an exited pid without a line end, 25 h old, computer started since", DEAD, { ownerAge: 25 * HOUR, fileAge: 25 * HOUR }, false],
   ["an exited pid without a line end, 25 h old, with a newer file", DEAD, { ownerAge: 25 * HOUR, fileAge: HOUR }, true],
   ["an exited pid without a line end, 9 days old, computer running since before", DEAD, { ownerAge: 9 * DAY, fileAge: 9 * DAY, up: 10 * DAY }, "by itself"],
-  ["the same, and a process runs whose pid it begins with", DEAD, { ownerAge: 9 * DAY, fileAge: 9 * DAY, up: 10 * DAY, running: 9999 }, true],
+  ["the same, and a process runs whose pid it begins with", DEAD, { ownerAge: 9 * DAY, fileAge: 9 * DAY, up: 10 * DAY, running: Number(String(DEAD).slice(0, 4)) }, true],
   ["an exited process, computer running since before", GONE, { ownerAge: 9 * DAY, fileAge: 9 * DAY, up: 10 * DAY }, false],
   ["a running pid without a line end, 9 days old", process.ppid, { ownerAge: 9 * DAY, fileAge: 9 * DAY }, true],
   ["no owner file", null, {}, false],
@@ -326,7 +327,7 @@ test("a process of another user does not make an old pid look used", async () =>
   const real = process.kill;
   const answer = (code) => {
     process.kill = (pid, signal) => {
-      if (pid === 9 && signal === 0) throw Object.assign(new Error(code), { code });
+      if (pid === Number(String(DEAD)[0]) && signal === 0) throw Object.assign(new Error(code), { code });
       return real.call(process, pid, signal);
     };
     try {

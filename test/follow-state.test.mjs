@@ -333,6 +333,7 @@ test("looks of several processes at once: no two get the same number, and no sav
     child.once("error", reject);
     child.once("exit", (code) => (got === undefined ? reject(new Error(`exit ${code}`)) : resolve(got)));
   })));
+  assert.ok(counts.every((count) => count > 0), `each got somewhere: ${counts}`);
   const { seq, open } = w.state();
   assert.equal(seq - before, counts.reduce((a, b) => a + b, 0));
   assert.deepEqual(open, {});

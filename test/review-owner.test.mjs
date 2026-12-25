@@ -4,6 +4,7 @@
 // other process is played at the exact step.
 import "./helpers/isolated-home.mjs";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import os, { tmpdir } from "node:os";
@@ -228,6 +229,54 @@ test("a purge leaves the lock and the temp files of a process at work", () => {
   for (const name of [theirs[1], ...dead]) writeFileSync(join(w.dir, name), "{");
   A.purgeArchive(w.dir);
   assert.deepEqual(readdirSync(w.dir).sort(), [...theirs].sort());
+});
+
+test("previews of archives that have gone since are forgotten", async () => {
+  const { warnedOld } = await import("../lib/command.js");
+  const w = world(String(DEAD));
+  w.purge("purge ended");
+  assert.ok(warnedOld.get(w.dir)?.length < 100, "not the whole listing");
+  rmSync(w.dir, { recursive: true });
+  w.purge("purge ended");
+  assert.equal(warnedOld.has(w.dir), false);
+});
+
+test("the folder is looked through once, however many older owners are kept in it", () => {
+  const w = world(String(DEAD));
+  const looks = () => {
+    let count = 0;
+    withFs({ readdirSync: (real) => (path, ...rest) => {
+      if (String(path) === w.dir) count += 1;
+      return real(path, ...rest);
+    } }, () => ownerState(w.dir));
+    return count;
+  };
+  const one = looks();
+  for (let i = 1; i < 9; i += 1) writeFileSync(join(w.dir, `owner.old-0000000${i}`), String(DEAD - i));
+  w.age(72 * HOUR);
+  assert.equal(looks(), one);
+});
+
+test("an original that is another session's is not read, nor one of its name in a folder called -", () => {
+  const w = world(null);
+  const dir = sessionDir(w.root, "sess-x");
+  const theirs = "cut-2-0123abcd";
+  writeFileSync(join(dir, `${theirs}.txt`), "# strata-session another id:0123456789abcdef\ntheirs");
+  mkdirSync(join(dir, "-"));
+  writeFileSync(join(dir, "-", `${theirs}.txt`), "not in the archive");
+  assert.deepEqual(A.readArchiveText(dir, theirs), { ok: false, reason: `archive entry ${theirs} is missing (it may have been rotated out)` });
+  // A raw backup without a checksum record, which gets one, another session's, right after that was seen.
+  const raw = "raw-0123456789abcdef";
+  const bytes = Buffer.from("their output");
+  writeFileSync(join(dir, `${raw}.txt`), bytes);
+  writeFileSync(join(dir, "source.json"), JSON.stringify({ v: 1, sessionId: "sess-x", root: w.root, pending: true, unproven: true }));
+  const meta = join(dir, `${raw}.txt.meta.json`);
+  const read = withFs({ existsSync: (real) => (path) => {
+    const there = real(path);
+    if (String(path) === meta && !there) writeFileSync(meta, JSON.stringify({ toolCallId: "c", session: "another", bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") }));
+    return there;
+  } }, () => A.readArchiveText(dir, raw));
+  assert.deepEqual(read, { ok: false, reason: `archived tool output for ${raw} has no checksum record` });
 });
 
 test("a session opened again is in use, also when another process made its archive since", () => {

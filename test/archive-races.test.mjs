@@ -134,8 +134,13 @@ const THEIRS = { a: card(1), b: card(2), theirs: card(3) };
 test("an index an older Strata is still writing is waited for, not taken for a broken one", () => {
   const { dir } = world();
   const finish = halfWritten(dir, THEIRS);
-  let rebuilt = 0;
-  whileWaiting(finish, () => A.recordCard(dir, "mine", card(4), { rebuild: () => (rebuilt += 1, {}) }), 2);
+  // Put away too early it would come back as a late backup, to the same cards.
+  let away = 0;
+  withFs({ renameSync: (real) => (from, to) => {
+    if (to === `${index(dir)}.bad`) away += 1;
+    return real(from, to);
+  } }, () => whileWaiting(finish, () => A.recordCard(dir, "mine", card(4)), 2));
+  assert.equal(away, 0);
   assert.deepEqual(ids(dir), ["a", "b", "mine", "theirs"]);
   assert.equal(existsSync(`${index(dir)}.bad`), false);
 });

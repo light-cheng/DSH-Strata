@@ -357,25 +357,25 @@ async function restart(w) {
   await recordSessionSource(w.ctx, "stay", w.dir("stay"));
 }
 /** 23 h counted for `gone`, one hour short of the delete. */
-async function almostDue() {
+async function almostDue(id = "gone") {
   const w = world();
   await w.add("stay");
-  await w.add("gone");
-  w.down("gone");
+  await w.add(id);
+  w.down(id);
   await w.look(T0);
   await w.look(T0 + 23 * HOUR);
   return w;
 }
 /** Gone again from hour 30: kept for a whole new wait, and deleted after it. */
-async function wholeNewWait(w, { days = 7 } = {}) {
+async function wholeNewWait(w, { days = 7, id = "gone" } = {}) {
   await w.look(T0 + 30 * HOUR);
   const end = 30 + days * 24;
   for (let at = 36; at < end; at += 6) {
     await w.look(T0 + at * HOUR);
-    assert.ok(existsSync(w.text("gone")), `${at - 30} h into the second absence`);
+    assert.ok(existsSync(w.text(id)), `${at - 30} h into the second absence`);
   }
   await w.look(T0 + end * HOUR);
-  assert.equal(existsSync(w.text("gone")), false, "the new timer does finish");
+  assert.equal(existsSync(w.text(id)), false, "the new timer does finish");
   assert.deepEqual(readdirSync(w.archiveRoot).filter((name) => name.startsWith(".follow-lost")), []);
 }
 
@@ -587,11 +587,19 @@ test("a mass disappearance stays on 7 days until the session is back", async (t)
 });
 
 test("written to since the timer started, by a process that cancels nothing (0.5.5): the wait starts over", async () => {
-  const w = await almostDue();
-  const later = Date.now() / 1000 + 5;
-  writeFileSync(join(w.dir("gone"), "cut-2-0123abcd.txt"), original("gone"));
-  fs.utimesSync(join(w.dir("gone"), "cut-2-0123abcd.txt"), later, later);
-  await wholeNewWait(w, { days: 1 });
+  const write = async (id) => {
+    const w = await almostDue(id);
+    const file = join(w.dir(id), "cut-2-0123abcd.txt");
+    writeFileSync(file, `# strata-session ${id}\noriginal`); // its first line says no more than the letters
+    fs.utimesSync(file, Date.now() / 1000 + 5, Date.now() / 1000 + 5);
+    return w;
+  };
+  const id = "session-0b5c2f0e-3a61-4d7e-9c55-0f6a1b2c3d4e";
+  await wholeNewWait(await write(id), { days: 1, id });
+  // Another id may have left it under a name somebody chose: not followed any more.
+  const w = await write("gone");
+  for (let at = 30; at <= 30 + 24 * 9; at += 6) await w.look(T0 + at * HOUR);
+  assert.ok(existsSync(w.text("gone")));
 });
 
 test("DSH run only for a moment each day: the timer finishes all the same", async () => {

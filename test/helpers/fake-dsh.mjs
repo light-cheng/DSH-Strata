@@ -142,7 +142,7 @@ export function fakeContext({ contextWindow = 1_000_000, services = {} } = {}) {
     provide() {},
     tokenMeter,
     // As DSH's SessionStore: a session with an agent is open.
-    sessions: { async flush() {}, get: (id) => [...withAgent].find((session) => session.id === id), list: () => [...withAgent] },
+    sessions: { async flush() {}, get: (id) => withAgent.get(id), list: () => [...withAgent.values()] },
     llm: {
       async resolveModelInfo() {
         return { context: { contextWindow } };
@@ -153,10 +153,11 @@ export function fakeContext({ contextWindow = 1_000_000, services = {} } = {}) {
   return ctx;
 }
 
-const withAgent = new Set();
+/** By id: one opened again takes the place of the one before. */
+const withAgent = new Map();
 
 export function fakeAgent(session) {
-  withAgent.add(session);
+  withAgent.set(session?.id, session);
   return {
     session,
     options: {},
