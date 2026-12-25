@@ -29,6 +29,12 @@ const DEAD = 999_999_999;
 const CUT = "cut-1-0123abcd.txt";
 const refused = (code) => Object.assign(new Error(code), { code });
 let n = 0;
+// Whatever runs on this computer: no pid that DEAD or this process's own begins with.
+const kill = process.kill;
+process.kill = (pid, signal) => {
+  if (signal === 0 && pid !== process.pid && pid !== process.ppid && [DEAD, process.pid].some((own) => String(own).startsWith(String(pid)))) throw refused("ESRCH");
+  return kill.call(process, pid, signal);
+};
 
 function withFs(patch, fn) {
   const real = Object.fromEntries(Object.keys(patch).map((key) => [key, fs[key]]));

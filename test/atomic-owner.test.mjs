@@ -6,6 +6,7 @@
 import "./helpers/isolated-home.mjs";
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import os, { tmpdir } from "node:os";
@@ -134,8 +135,10 @@ function purge(w, words, language = "en") {
 
 /** A timer that is already due (and its look number), so the next look may delete. */
 function dueTimer(w) {
+  const texts = fs.readdirSync(w.archive).filter((name) => name.endsWith(".txt") || name === "cards.json").sort().map((name) => [name, statSync(join(w.archive, name))]);
+  const files = createHash("sha256").update(texts.map(([name, { size, mtimeMs }]) => `${name}\0${size}\0${mtimeMs}`).join("\n")).digest("hex").slice(0, 16);
   writeFileSync(join(w.archiveRoot, ".follow-state.json"), JSON.stringify({ v: 2, seq: 1, invalidSeq: 0, roots: {}, profiles: {}, folders: {} }));
-  writeFileSync(join(w.archive, "missing.json"), JSON.stringify({ v: 2, since: 1, accrued: 30 * DAY, lastSeen: Date.now() - 1000, seenSeq: 1, startSeq: 1, mass: false, newest: 8e15 }));
+  writeFileSync(join(w.archive, "missing.json"), JSON.stringify({ v: 2, since: 1, accrued: 30 * DAY, lastSeen: Date.now() - 1000, seenSeq: 1, startSeq: 1, mass: false, newest: 8e15, files }));
 }
 
 const CLEANUPS = {

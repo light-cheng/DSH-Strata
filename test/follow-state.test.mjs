@@ -145,6 +145,148 @@ test("a mass wait that must start over but cannot be written: the old time is no
   assert.equal(existsSync(w.dir("g1")), false);
 });
 
+/** Looks every 6 hours from `from`, up to `until` (hours); when the archive went, or null. */
+async function goneAt(w, id, from, until) {
+  for (let at = from; at <= until; at += 6) {
+    await w.look(T0 + at * HOUR);
+    if (!existsSync(w.dir(id))) return at;
+  }
+  return null;
+}
+const refuseWrites = (path, code = "EBUSY") => ({
+  renameSync: (real) => (from, to) => {
+    if (String(to) === path) throw failure(code);
+    return real(from, to);
+  },
+  writeFileSync: (real) => (to, ...rest) => {
+    if (String(to) === path) throw failure(code);
+    return real(to, ...rest);
+  },
+});
+
+test("a mass wait whose start-over could not be written stays 7 days through a second look that cannot tell the owner", async () => {
+  const w = await world("g1", "g2", "s2", "s3", "s4", "s5", "s6");
+  for (const id of ["g1", "g2"]) w.down(id);
+  await w.look(T0);
+  await w.look(T0 + 6 * HOUR);
+  w.up("g2");
+  writeFileSync(join(w.dir("g1"), "owner"), "not a pid");
+  const held = join(w.dir("g1"), "missing.json");
+  await withFs(refuseWrites(held), () => w.look(T0 + 12 * HOUR));
+  await w.look(T0 + 18 * HOUR);
+  rmSync(join(w.dir("g1"), "owner"));
+  assert.ok(await goneAt(w, "g1", 24, 400) >= 18 + 168);
+});
+
+test("a state file no lock can be made for is not written without one", async () => {
+  const w = await world("gone");
+  w.down("gone");
+  await w.look(T0);
+  const file = join(w.archiveRoot, ".follow-state.json");
+  const before = readFileSync(file, "utf8");
+  const report = await withFs({
+    linkSync: (real) => (from, to) => {
+      if (String(to) === `${file}.lock`) throw failure("EACCES");
+      return real(from, to);
+    },
+    ...refuseWrites(`${file}.lock`, "EACCES"),
+  }, () => w.look(T0 + 6 * HOUR));
+  assert.equal(report.kept, "state-unwritable");
+  assert.equal(readFileSync(file, "utf8"), before);
+});
+
+test("a timer another process cancels during the look is not written back", async () => {
+  const w = await world("back", "due", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10");
+  w.down("due");
+  await w.look(T0);
+  await w.look(T0 + 2 * HOUR);
+  w.down("back");
+  await w.look(T0 + 3 * HOUR);
+  for (let at = 6; at < 24; at += 6) await w.look(T0 + at * HOUR);
+  // "due" is asked for once more at the end: "back" is back by then, seen by another process, and goes again.
+  let asked = 0;
+  w.onStat = (id) => {
+    if (id === "due" && ++asked === 2) rmSync(join(w.dir("back"), "missing.json"));
+  };
+  await w.look(T0 + 26 * HOUR);
+  assert.equal(asked, 2);
+  w.onStat = () => {};
+  assert.equal(existsSync(join(w.dir("back"), "missing.json")), false);
+  assert.equal(await goneAt(w, "back", 28, 100), 52);
+});
+
+for (const [what, patch] of [["the notes cannot be listed", (w) => ({ readdirSync: (real) => (dir, ...rest) => {
+  if (String(dir) === w.archiveRoot && w.aside() && !w.failed) {
+    w.failed = true;
+    throw failure("EIO");
+  }
+  return real(dir, ...rest);
+} })], ["DSH's sessions cannot be asked", (w) => {
+  w.ctx.sessions = { get: () => {
+    if (!w.failed && w.aside()) {
+      w.failed = true;
+      throw new Error("registry");
+    }
+  } };
+  return {};
+}]]) {
+  test(`the check with the folder aside fails (${what}): the look does not count, whatever comes after`, async () => {
+    const w = await world("g1", "g2", ...Array.from({ length: 10 }, (_, i) => `s${i}`));
+    const list = fs.readdirSync;
+    w.aside = () => list(w.archiveRoot).some((name) => name.startsWith(".purge-"));
+    for (const id of ["g1", "g2"]) w.down(id);
+    await w.look(T0);
+    const timers = () => ["g1", "g2"].map((id) => readFileSync(join(w.dir(id), "missing.json"), "utf8"));
+    const before = timers();
+    const report = await withFs(patch(w), () => w.look(T0 + 25 * HOUR));
+    assert.ok(w.failed);
+    assert.equal(report.deleted, 0);
+    assert.equal(report.kept, "io-error");
+    assert.deepEqual(timers(), before);
+  });
+}
+
+test("a timer from before it had a record of the files starts over once, a mass wait staying one", async () => {
+  for (const [ids, wait] of [[["gone"], 24], [["gone", "g2"], 168]]) {
+    const w = await world(...ids);
+    const text = join(w.dir("gone"), "cut-1-0123abcd.txt");
+    utimesSync(text, 4e9, 4e9);
+    for (const id of ids) w.down(id);
+    await w.look(T0);
+    const file = join(w.dir("gone"), "missing.json");
+    const { files, ...old } = JSON.parse(readFileSync(file, "utf8"));
+    assert.ok(files);
+    writeFileSync(file, JSON.stringify(old));
+    // 0.5.5 has written since; the file from a clock that was wrong hides it.
+    writeFileSync(join(w.dir("gone"), "cut-2-0123abcd.txt"), shadowFileBody("gone", "new"));
+    assert.equal(await goneAt(w, "gone", 24, 400), 24 + wait);
+  }
+});
+
+test("a folder of notes that cannot be listed: one note is left, however many looks fail", async () => {
+  const w = await world("gone");
+  mkdirSync(stateDir(), { recursive: true });
+  const notes = () => readdirSync(w.archiveRoot).filter((name) => name.startsWith(".follow-lost-"));
+  await withFs({ readdirSync: (real) => (dir, ...rest) => {
+    if (String(dir) === stateDir()) throw failure("EIO");
+    return real(dir, ...rest);
+  } }, async () => {
+    await w.look(T0);
+    const first = notes();
+    assert.equal(first.length, 1);
+    for (let i = 1; i < 5; i += 1) await w.look(T0 + i * HOUR);
+    assert.equal(notes().length, 1);
+    // A new name each time: a look that has read the old one removes only that.
+    assert.notDeepEqual(notes(), first);
+    resetFollowState(); // another process
+    await recordSessionSource(w.ctx, "stay", w.dir("stay"));
+    await w.look(T0 + 6 * HOUR);
+    assert.equal(notes().length, 1);
+  });
+  await w.look(T0 + 7 * HOUR);
+  assert.deepEqual(notes(), []);
+});
+
 test("a look of a process that exits while it is judged is dropped only with a new epoch", async () => {
   const w = await world("gone");
   w.down("gone");
