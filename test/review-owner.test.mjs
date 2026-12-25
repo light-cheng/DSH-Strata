@@ -26,16 +26,30 @@ const { claimOwner, ownerState } = await import("../lib/owner.js");
 os.uptime = () => 9 * 86400;
 syncBuiltinESMExports();
 const HOUR = 3_600_000;
-const DEAD = 999_999_999;
+// Not one that begins with the pid of this process or its parent (they can be small in a container).
+const DEAD = [999_999_999, 888_888_888, 777_777_777].find((pid) => ![process.pid, process.ppid].some((real) => String(pid).startsWith(String(real))));
 const CUT = "cut-1-0123abcd.txt";
 const refused = (code) => Object.assign(new Error(code), { code });
 let n = 0;
-// Whatever runs on this computer: no pid that DEAD or this process's own begins with.
+// Whatever runs on this computer: no pid that DEAD or this process's own begins with. The parent
+// is a real other process in some tests; `previewing`, it is none of them either (1 before 12).
+let previewing = false;
 const kill = process.kill;
 process.kill = (pid, signal) => {
-  if (signal === 0 && pid !== process.pid && pid !== process.ppid && [DEAD, process.pid].some((own) => String(own).startsWith(String(pid)))) throw refused("ESRCH");
+  if (signal === 0 && pid !== process.pid && (previewing || pid !== process.ppid) && [DEAD, process.pid].some((own) => String(own).startsWith(String(pid)))) throw refused("ESRCH");
   return kill.call(process, pid, signal);
 };
+
+function preview(name, fn) {
+  test(name, async () => {
+    previewing = true;
+    try {
+      await fn();
+    } finally {
+      previewing = false;
+    }
+  });
+}
 
 function withFs(patch, fn) {
   const real = Object.fromEntries(Object.keys(patch).map((key) => [key, fs[key]]));
@@ -68,7 +82,7 @@ function world(owner, age = 72 * HOUR) {
 }
 
 for (const [name, owner] of [["with the pid this process has now", String(process.pid)], ["left empty", ""], ["that is no pid", "12x"]]) {
-  test(`purge ended: an owner of 0.5.5 ${name} goes only after a preview`, () => {
+  preview(`purge ended: an owner of 0.5.5 ${name} goes only after a preview`, () => {
     const w = world(owner);
     assert.match(w.purge("purge ended confirm"), /have not been shown them yet/);
     assert.ok(existsSync(w.cut));
@@ -231,7 +245,32 @@ test("a purge leaves the lock and the temp files of a process at work", () => {
   assert.deepEqual(readdirSync(w.dir).sort(), [...theirs].sort());
 });
 
-test("previews of archives that have gone since are forgotten", async () => {
+test("a purge leaves an abandoned index lock too: another process can break it and take it at any moment", () => {
+  const w = world(null);
+  const lock = join(w.dir, "cards.json.lock");
+  writeFileSync(lock, `${DEAD} 0123456789abcdef\n`);
+  const fresh = `${process.ppid} fedcba9876543210\n`;
+  withFs({ unlinkSync: (real) => (path) => {
+    if (String(path) === lock) writeFileSync(lock, fresh);
+    return real(path);
+  } }, () => A.purgeArchive(w.dir));
+  assert.equal(existsSync(w.cut), false);
+  assert.equal(readFileSync(lock, "utf8"), `${DEAD} 0123456789abcdef\n`);
+  // The next writer breaks it; without one, upkeep deletes it, or the purge of the ended session with its folder.
+  A.recordCard(w.dir, "one", { seqs: [1], toolCallIds: [] });
+  assert.equal(existsSync(lock), false);
+  const old = world(null);
+  writeFileSync(join(old.dir, "cards.json.lock"), `${DEAD} 0123456789abcdef\n`);
+  old.age(72 * HOUR);
+  A.sweepArchiveTemps(old.root);
+  assert.equal(existsSync(join(old.dir, "cards.json.lock")), false);
+  const ended = world(`${DEAD}\n`);
+  writeFileSync(join(ended.dir, "cards.json.lock"), `${DEAD} 0123456789abcdef\n`);
+  ended.purge("purge ended confirm");
+  assert.equal(existsSync(ended.dir), false);
+});
+
+preview("previews of archives that have gone since are forgotten", async () => {
   const { warnedOld } = await import("../lib/command.js");
   const w = world(String(DEAD));
   w.purge("purge ended");
@@ -298,6 +337,37 @@ test("a session opened again is in use, also when another process made its archi
   writeFileSync(join(root, id, CUT), "written by another process");
   engine.stateFor(agent());
   assert.ok(existsSync(mark), "another session object");
+});
+
+test("an archive that could not be claimed is claimed at the next look, also after the session is opened again", () => {
+  const root = join(base, `w${++n}`);
+  process.env.STRATA_SHADOW_DIR = root;
+  const engine = new Engine(fakeContext(), {});
+  const id = `unclaimed-${n}`;
+  const dir = join(root, id);
+  const make = () => {
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, CUT), "written by another process");
+  };
+  const no = (real) => (...args) => {
+    if (args.slice(0, 2).some((arg) => String(arg).startsWith(join(dir, "owner")))) throw refused("EIO");
+    return real(...args);
+  };
+  const broken = (agent) => withFs({ writeFileSync: no, openSync: no, linkSync: no }, () => engine.stateFor(agent));
+  const claimed = () => existsSync(join(dir, `owner.${process.pid}`)) && readFileSync(join(dir, "owner"), "utf8") === `${process.pid}\n`;
+  const agent = () => fakeAgent(new FakeSession({ id }));
+  make();
+  const first = agent();
+  broken(first);
+  assert.equal(readdirSync(dir).some((name) => name.startsWith("owner")), false);
+  engine.stateFor(first);
+  assert.ok(claimed(), "the same session");
+  make();
+  const second = agent();
+  broken(second);
+  engine.stateFor(second);
+  assert.ok(claimed(), "opened again");
 });
 
 test("a folder whose session is no longer remembered, or that cannot be looked at, is not taken for all one's own", () => {

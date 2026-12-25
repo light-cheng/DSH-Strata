@@ -19,7 +19,7 @@ import { openSessions } from "./lib/open-sessions.js";
 import { archiveRootFor, cardIndexFromLog, recordCard, recoverAside, slashPath } from "./lib/archive.js";
 import { foldersOf } from "./lib/aside.js";
 import { idsInLog, knowSession, olderFolder } from "./lib/folder.js";
-import { claimOwner, intoFolder } from "./lib/owner.js";
+import { claimOwner, intoFolder, isClaimed } from "./lib/owner.js";
 import { readSettings } from "./lib/settings.js";
 import { readArchiveState } from "./lib/retention.js";
 import { callsOf, claimSourceFolder, currentSessionRoot, recordSessionSource } from "./lib/follow.js";
@@ -495,19 +495,21 @@ export default class StrataEngine extends BasicCompactionEngine {
   /**
    * The archive is in use from now on, not only from the first write: cleanups
    * of other processes go by `owner`. Once per session DSH opens, and as long
-   * as there is no archive: another process may make one.
+   * as there is no archive (another process may make one) or it could not be claimed.
    */
   takeInUse(state, agent) {
     if (state.key === DEFAULT_KEY) return;
+    state.inUse = false;
     try {
       knowSession(state.key, agent.session);
       state.session = new WeakRef(agent.session);
       const dir = this.archiveDir(state.key);
       // Also one a cleanup has aside: made anew, so that the cleanup stops and puts it back.
-      state.inUse = foldersOf(dir).length > 0;
-      if (state.inUse) intoFolder(dir, () => {});
+      const there = foldersOf(dir).length > 0;
+      if (there) intoFolder(dir, () => {});
       const older = olderFolder(dir);
       if (older) intoFolder(older.plain, () => {});
+      state.inUse = there && isClaimed(dir) && (!older || isClaimed(older.plain));
     } catch {}
   }
 
@@ -530,7 +532,7 @@ export default class StrataEngine extends BasicCompactionEngine {
       approvedCard: null,
       lastPrefix: "",
       lastPrefixTokens: 0,
-      /** The session its archive was last taken in use for, and whether there was one to take. */
+      /** The session its archive was last taken in use for, and whether that is done. */
       session: null,
       inUse: false,
     };

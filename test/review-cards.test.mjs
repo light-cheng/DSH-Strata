@@ -62,8 +62,35 @@ test("a waiting card the index has another entry for: the index's is the one bro
   A.recordCard(w.dir, "one", card(3));
   put(w.dir, "cards.json", { theirs: card(4) }); // 0.5.5, from what it read long ago
   A.recordCard(w.dir, "two", card(5));
-  assert.deepEqual(index(w).both ?? card(1), card(1));
+  assert.deepEqual(index(w).both, card(1));
   assert.deepEqual(index(w).waited, card(2));
+});
+
+test("a card of a late backup, or one brought back during a write, that the index had too is brought back later", () => {
+  const w = world();
+  put(w.dir, "cards.json", { both: card(1) });
+  put(w.dir, "cards.json.bad", { both: card(9) });
+  A.recordCard(w.dir, "one", card(2));
+  assert.equal(existsSync(join(w.dir, "cards.json.bad")), false);
+  put(w.dir, "cards.json", { theirs: card(3) });
+  A.recordCard(w.dir, "two", card(4));
+  assert.deepEqual(index(w).both, card(1));
+
+  const x = world();
+  put(x.dir, "cards.json", { before: card(1) });
+  let done = false;
+  withFs({ renameSync: (real) => (from, to) => {
+    real(from, to);
+    if (!done && String(to) === join(x.dir, "cards.json")) {
+      done = true;
+      put(x.dir, "cards.json", { theirs: card(2) }); // 0.5.5, over the write at work
+    }
+  } }, () => A.recordCard(x.dir, "one", card(3)));
+  assert.ok(done);
+  assert.deepEqual(index(x).before, card(1));
+  put(x.dir, "cards.json", { theirs: card(2) }); // and once more, after it
+  A.recordCard(x.dir, "two", card(4));
+  assert.deepEqual(Object.keys(index(x)).sort(), ["before", "one", "theirs", "two"]);
 });
 
 test("cards that came from the session log are brought back too when 0.5.5 writes over them", () => {
