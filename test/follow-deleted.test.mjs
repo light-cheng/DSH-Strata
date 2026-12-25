@@ -978,7 +978,7 @@ test("ocr 16: ownerState tells free, here, elsewhere and uncertain; uncertain ow
   assert.equal(ownerState(d), "free", "no owner file");
   writeFileSync(join(d, "owner"), "999999999\n");
   assert.equal(ownerState(d), "free", "a pid that is gone");
-  writeFileSync(join(d, "owner"), String(process.pid));
+  writeFileSync(join(d, "owner"), `${process.pid}\n`);
   assert.equal(ownerState(d), "here");
   writeFileSync(join(d, "owner"), String(process.ppid));
   assert.equal(ownerState(d), "elsewhere");

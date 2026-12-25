@@ -68,7 +68,7 @@ const purgeEnded = (root) => runCommand(layer(root), fakeAgent(new FakeSession({
 /** Every cleanup there is, long after anything was written. */
 const cleanups = {
   "purge ended": (root) => purgeEnded(root),
-  "keep days": (root) => archiveUpkeep({ archiveDir: root, archiveKeepDays: 1, archiveMaxMB: 0 }, undefined, Date.now() + 48 * HOUR),
+  "keep days": (root) => archiveUpkeep({ archiveDir: root, archiveKeepDays: 1, archiveMaxMB: 0 }, undefined, Date.now() + 48 * HOUR, { sessions: { list: () => [] } }),
   "size cap": (root) => rotateShadow({ dir: root, incomingBytes: 10, protectPath: "", sessionKey: "mine", cap: 100 }),
 };
 

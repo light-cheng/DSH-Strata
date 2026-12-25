@@ -492,12 +492,32 @@ export default class StrataEngine extends BasicCompactionEngine {
     throw new Error("strata: every folder name for this session is another session's");
   }
 
+  /**
+   * The archive is in use from now on, not only from the first write: cleanups
+   * of other processes go by `owner`. Once per session DSH opens, and as long
+   * as there is no archive: another process may make one.
+   */
+  takeInUse(state, agent) {
+    if (state.key === DEFAULT_KEY) return;
+    try {
+      knowSession(state.key, agent.session);
+      state.session = new WeakRef(agent.session);
+      const dir = this.archiveDir(state.key);
+      // Also one a cleanup has aside: made anew, so that the cleanup stops and puts it back.
+      state.inUse = foldersOf(dir).length > 0;
+      if (state.inUse) intoFolder(dir, () => {});
+      const older = olderFolder(dir);
+      if (older) intoFolder(older.plain, () => {});
+    } catch {}
+  }
+
   stateFor(agent) {
     const key = sessionKey(agent);
     let state = this.sessionState.get(key);
     if (state) {
       this.sessionState.delete(key);
       this.sessionState.set(key, state);
+      if (!state.inUse || state.session?.deref() !== agent?.session) this.takeInUse(state, agent);
       return state;
     }
     state = {
@@ -510,19 +530,12 @@ export default class StrataEngine extends BasicCompactionEngine {
       approvedCard: null,
       lastPrefix: "",
       lastPrefixTokens: 0,
+      /** The session its archive was last taken in use for, and whether there was one to take. */
+      session: null,
+      inUse: false,
     };
     this.sessionState.set(key, state);
-    // In use from now on, not only from the first write: cleanups of other processes go by `owner`.
-    if (key !== DEFAULT_KEY) {
-      try {
-        knowSession(key, agent.session);
-        const dir = this.archiveDir(key);
-        // Also one a cleanup has aside: made anew, so that the cleanup stops and puts it back.
-        if (foldersOf(dir).length) intoFolder(dir, () => {});
-        const older = olderFolder(dir);
-        if (older) intoFolder(older.plain, () => {});
-      } catch {}
-    }
+    this.takeInUse(state, agent);
     if (this.sessionState.size > MAX_TRACKED_SESSIONS) {
       for (const [oldKey, old] of this.sessionState) {
         if (this.sessionState.size <= MAX_TRACKED_SESSIONS) break;

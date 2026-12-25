@@ -142,7 +142,7 @@ const CLEANUPS = {
   "size-cap rotation": (w) => rotateShadow({ dir: w.archiveRoot, incomingBytes: 10, protectPath: "", sessionKey: "mine", cap: 100 }),
   // Next to no wait, looked at a minute later (Windows file times can run ahead
   // of Date.now()): only the owner rule stands between the file and the delete.
-  "keep days": (w) => archiveUpkeep({ archiveDir: w.archiveRoot, archiveKeepDays: 1e-12, archiveMaxMB: 0 }, undefined, Date.now() + 60_000),
+  "keep days": (w) => archiveUpkeep({ archiveDir: w.archiveRoot, archiveKeepDays: 1e-12, archiveMaxMB: 0 }, undefined, Date.now() + 60_000, w.ctx),
   "purge ended": (w) => (purge(w, "purge ended"), purge(w, "purge ended confirm")),
   "purge ended archived": (w) => (purge(w, "purge ended archived"), purge(w, "purge ended archived confirm")),
   "follow deleted": async (w) => {
@@ -260,7 +260,7 @@ test("an owner whose process cannot be checked is in use for every cleanup, howe
 });
 
 test("ownerState: the four answers", async () => {
-  for (const [owner, ages, state] of [[process.pid, {}, "here"], [process.ppid, {}, "elsewhere"], [GONE, {}, "free"], [DEAD, {}, "uncertain"], [null, {}, "free"], ["", {}, "uncertain"], ["", { ownerAge: 25 * HOUR, fileAge: 25 * HOUR }, "free"]]) {
+  for (const [owner, ages, state] of [[`${process.pid}\n`, {}, "here"], [process.pid, {}, "uncertain"], [process.ppid, {}, "elsewhere"], [GONE, {}, "free"], [DEAD, {}, "uncertain"], [null, {}, "free"], ["", {}, "uncertain"], ["", { ownerAge: 25 * HOUR, fileAge: 25 * HOUR }, "free"]]) {
     assert.equal(ownerState((await world(owner, ages)).archive), state);
   }
   const w = await world(GONE);
@@ -381,7 +381,7 @@ test("purge ended says before the confirm how many archives 0.5.5 left", async (
         assert.ok(text(await world(DEAD, quiet)).includes(words(1)), `${label}: also after a restart`);
         startedAgo(9 * DAY);
 
-        for (const owner of [GONE, null, ""]) assert.ok(!text(await world(owner, quiet)).includes(any), `${label}: none of 0.5.5`);
+        for (const owner of [GONE, null]) assert.ok(!text(await world(owner, quiet)).includes(any), `${label}: none of 0.5.5`);
         for (const [owner, age] of [[DEAD, {}], [process.ppid, quiet]]) assert.ok(!text(await world(owner, age)).includes(any), `${label}: a kept one is not one to delete`);
 
         // Two old ones to delete, one of this version, one old one that is kept.

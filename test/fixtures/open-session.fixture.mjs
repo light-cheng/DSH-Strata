@@ -14,7 +14,7 @@ const { ownerState } = await import("../../lib/owner.js");
 const { rotateShadow } = await import("../../shadow.js");
 const HOUR = 3_600_000;
 const clean = {
-  "keep days": () => archiveUpkeep({ archiveDir: archiveRoot, archiveKeepDays: 1, archiveMaxMB: 0 }, undefined, Date.now() + 48 * HOUR),
+  "keep days": () => archiveUpkeep({ archiveDir: archiveRoot, archiveKeepDays: 1, archiveMaxMB: 0 }, undefined, Date.now() + 48 * HOUR, { sessions: { list: () => [] } }),
   "size cap": () => rotateShadow({ dir: archiveRoot, incomingBytes: 10, protectPath: "", sessionKey: "mine", cap: 100 }),
   async follow(root) {
     const ctx = { sessionPersistence: { config: { root }, stat: async (name) => {

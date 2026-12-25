@@ -1,0 +1,264 @@
+// Archives that a cleanup must not delete: an `owner` of 0.5.5 that names this
+// very process, is empty, cannot be read or was mixed while written in place; a
+// session opened again; a folder that comes back in the middle of a purge. The
+// other process is played at the exact step.
+import "./helpers/isolated-home.mjs";
+import assert from "node:assert/strict";
+import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import os, { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { fakeAgent, fakeContext, FakeSession } from "./helpers/fake-dsh.mjs";
+
+const base = mkdtempSync(join(tmpdir(), "strata-review-owner-"));
+after(() => rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+process.env.STRATA_SHADOW_DIR = join(base, "engine");
+const { default: Engine } = await import("../index.js");
+const A = await import("../lib/archive.js");
+const { archiveUpkeep } = await import("../gate.js");
+const { runCommand } = await import("../lib/command.js");
+const { filesOf, sessionDir } = await import("../lib/folder.js");
+const { claimOwner, ownerState } = await import("../lib/owner.js");
+
+// Started nine days ago: no restart since the files were written.
+os.uptime = () => 9 * 86400;
+syncBuiltinESMExports();
+const HOUR = 3_600_000;
+const DEAD = 999_999_999;
+const CUT = "cut-1-0123abcd.txt";
+const refused = (code) => Object.assign(new Error(code), { code });
+let n = 0;
+
+function withFs(patch, fn) {
+  const real = Object.fromEntries(Object.keys(patch).map((key) => [key, fs[key]]));
+  for (const [key, make] of Object.entries(patch)) fs[key] = make(real[key]);
+  syncBuiltinESMExports();
+  try {
+    return fn();
+  } finally {
+    Object.assign(fs, real);
+    syncBuiltinESMExports();
+  }
+}
+
+/** An archive of an ended session, all of it `age` ms old. */
+function world(owner, age = 72 * HOUR) {
+  const root = join(base, `w${++n}`);
+  const dir = join(root, "sess-x");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, CUT), "original text");
+  if (owner !== null) writeFileSync(join(dir, "owner"), owner);
+  const w = { root, dir, cut: join(dir, CUT), owner: join(dir, "owner") };
+  w.age = (ms) => {
+    for (const name of readdirSync(dir)) utimesSync(join(dir, name), (Date.now() - ms) / 1000, (Date.now() - ms) / 1000);
+  };
+  w.age(age);
+  const ctx = fakeContext({ services: { workspaceRegistry: { archivedSessionIds: [] }, sessions: { get: () => undefined, list: () => [] } } });
+  const layer = { settings: { archiveDir: root }, engine: { ctx, sessionState: new Map() }, dir: () => join(root, "mine"), state: () => ({ key: "mine" }) };
+  w.purge = (words) => runCommand(layer, fakeAgent(new FakeSession({ id: "mine" })), words, { language: "en" }).text;
+  return w;
+}
+
+for (const [name, owner] of [["with the pid this process has now", String(process.pid)], ["left empty", ""], ["that is no pid", "12x"]]) {
+  test(`purge ended: an owner of 0.5.5 ${name} goes only after a preview`, () => {
+    const w = world(owner);
+    assert.match(w.purge("purge ended confirm"), /have not been shown them yet/);
+    assert.ok(existsSync(w.cut));
+    assert.match(w.purge("purge ended"), /came from version 0\.5\.5 or earlier/);
+    w.purge("purge ended confirm");
+    assert.equal(existsSync(w.cut), false);
+  });
+}
+
+test("an owner of 0.5.5 with the pid this process has now goes by the 24-hour rule", () => {
+  const w = world(String(process.pid), HOUR);
+  assert.equal(ownerState(w.dir, { byHand: true }), "uncertain");
+  w.purge("purge ended");
+  w.purge("purge ended confirm");
+  assert.ok(existsSync(w.cut));
+  assert.equal(ownerState(world(`${process.pid}\n`, HOUR).dir), "here", "this version's own");
+});
+
+test("an owner that cannot be read when it is told whether 0.5.5 wrote it: nothing is deleted", () => {
+  for (const failing of ["readFileSync", "readdirSync"]) {
+    const w = world(String(DEAD));
+    // The purge asks in this order: ownerState, then leftByOldVersion. Only the second fails.
+    const path = failing === "readFileSync" ? w.owner : w.dir;
+    let reads = 0;
+    const count = { [failing]: (real) => (file, ...rest) => {
+      if (String(file) === path) reads += 1;
+      return real(file, ...rest);
+    } };
+    withFs(count, () => A.listSessionArchives(w.root, { byHand: true }));
+    const last = reads;
+    reads = 0;
+    withFs({ [failing]: (real) => (file, ...rest) => {
+      if (String(file) === path && ++reads === last) throw refused("EBUSY");
+      return real(file, ...rest);
+    } }, () => w.purge("purge ended confirm"));
+    assert.ok(existsSync(w.cut), failing);
+  }
+});
+
+test("0.5.5 writes over an owner written in place: the mixed pid is judged by its own beginning, also after the next takeover", () => {
+  const w = world("5\n", 0);
+  const held = { renameSync: (real) => (from, to) => {
+    if (String(to) === w.owner) throw refused("EPERM");
+    return real(from, to);
+  } };
+  withFs(held, () => claimOwner(w.dir));
+  // This process played 8236, and has exited; 972 wrote over it and still runs.
+  const say = (name, text) => writeFileSync(join(w.dir, name), text);
+  for (const name of readdirSync(w.dir).filter((entry) => /^owner\.old-/.test(entry))) {
+    const text = readFileSync(join(w.dir, name), "utf8");
+    say(name, text.replace(String(process.pid), "8236"));
+  }
+  rmSync(join(w.dir, `owner.${process.pid}`));
+  say("owner", "9726\n");
+  w.age(72 * HOUR);
+  const state = () => ownerState(w.dir, { byHand: true, alive: (pid) => pid === 972 });
+  assert.equal(state(), "uncertain");
+  // Another process of this version takes the folder, and exits.
+  claimOwner(w.dir);
+  rmSync(join(w.dir, `owner.${process.pid}`));
+  say("owner", `${DEAD}\n`);
+  w.age(72 * HOUR);
+  assert.equal(state(), "uncertain", "after a takeover");
+});
+
+test("0.5.5 writes the first owner just before ours takes its place: it is kept", () => {
+  const w = world(null);
+  let done = false;
+  const first = (real) => (from, to) => {
+    if (!done && String(to) === w.owner) {
+      done = true;
+      writeFileSync(w.owner, String(process.ppid));
+    }
+    return real(from, to);
+  };
+  withFs({ renameSync: first, linkSync: first }, () => claimOwner(w.dir));
+  assert.ok(done);
+  assert.equal(readFileSync(w.owner, "utf8"), `${process.pid}\n`);
+  assert.equal(ownerState(w.dir), "elsewhere");
+});
+
+test("0.5.5 writes into the owner that a folder put back replaces: it is kept", () => {
+  const w = world(String(DEAD), 0);
+  renameSync(w.dir, join(w.root, `.purge-${DEAD}-1-0123abcd.sess-x`));
+  mkdirSync(w.dir);
+  writeFileSync(w.owner, `${DEAD}\n`);
+  let done = false;
+  withFs({ renameSync: (real) => (from, to) => {
+    if (String(to) === w.owner) {
+      done = true;
+      writeFileSync(w.owner, String(process.ppid));
+    }
+    return real(from, to);
+  } }, () => A.recoverAside(w.root));
+  assert.ok(done);
+  assert.equal(ownerState(w.dir), "elsewhere");
+});
+
+test("an owner put in place while ours waits for a refused rename is kept too", () => {
+  const w = world(`${DEAD}\n`);
+  let tries = 0;
+  withFs({ renameSync: (real) => (from, to) => {
+    if (String(to) === w.owner && ++tries === 1) {
+      rmSync(w.owner);
+      writeFileSync(w.owner, String(process.ppid));
+      throw refused("EBUSY");
+    }
+    return real(from, to);
+  } }, () => claimOwner(w.dir));
+  assert.equal(readFileSync(w.owner, "utf8"), `${process.pid}\n`);
+  assert.equal(ownerState(w.dir), "elsewhere");
+});
+
+test("keep days without DSH's list of open sessions deletes nothing", () => {
+  const w = world(`${DEAD}\n`);
+  archiveUpkeep({ archiveDir: w.root, archiveKeepDays: 1, archiveMaxMB: 0 });
+  assert.ok(existsSync(w.cut));
+  archiveUpkeep({ archiveDir: w.root, archiveKeepDays: 1, archiveMaxMB: 0 }, undefined, Date.now(), { sessions: { list: () => [] } });
+  assert.equal(existsSync(w.cut), false);
+});
+
+test("a purge that finds no folder deletes nothing in one that comes back", () => {
+  const w = world(null);
+  const aside = `${w.dir}-aside`;
+  renameSync(w.dir, aside);
+  const back = (real) => (path, ...rest) => {
+    const answer = real(path, ...rest);
+    if (String(path) === w.dir && existsSync(aside)) renameSync(aside, w.dir);
+    return answer;
+  };
+  const out = withFs({ existsSync: back }, () => A.purgeArchive(w.dir));
+  assert.ok(existsSync(w.cut));
+  assert.deepEqual(out, { files: 0, bytes: 0, failed: 0, kept: 0 });
+});
+
+test("a purge stops when another folder takes the place of the one it looked at", () => {
+  const w = world(null);
+  let done = false;
+  withFs({ readdirSync: (real) => (path, ...rest) => {
+    const names = real(path, ...rest);
+    if (String(path) === w.dir && !done && new Error().stack.includes("purgeArchive") && !/filesOf|lookIn/.test(new Error().stack)) {
+      done = true;
+      renameSync(w.dir, `${w.dir}-first`);
+      mkdirSync(w.dir);
+      writeFileSync(w.cut, "another original");
+    }
+    return names;
+  } }, () => A.purgeArchive(w.dir));
+  assert.ok(done);
+  assert.ok(existsSync(w.cut));
+});
+
+test("a purge leaves the lock and the temp files of a process at work", () => {
+  const w = world(null);
+  const theirs = ["cards.json.lock", `cards.json.tmp-${process.ppid}-0123abcd`];
+  const dead = [`cards.json.tmp-${DEAD}-0123abcd`, `cards.json.lock.stale-${DEAD}-0123abcd`];
+  writeFileSync(join(w.dir, theirs[0]), `${process.ppid} 0123456789abcdef\n`);
+  for (const name of [theirs[1], ...dead]) writeFileSync(join(w.dir, name), "{");
+  A.purgeArchive(w.dir);
+  assert.deepEqual(readdirSync(w.dir).sort(), [...theirs].sort());
+});
+
+test("a session opened again is in use, also when another process made its archive since", () => {
+  const root = join(base, `w${++n}`);
+  process.env.STRATA_SHADOW_DIR = root;
+  const engine = new Engine(fakeContext(), {});
+  const id = `again-${n}`;
+  const agent = () => fakeAgent(new FakeSession({ id }));
+  const mark = join(root, id, `owner.${process.pid}`);
+  const first = agent();
+  engine.stateFor(first);
+  mkdirSync(join(root, id), { recursive: true });
+  writeFileSync(join(root, id, CUT), "written by another process");
+  engine.stateFor(first);
+  assert.ok(existsSync(mark), "the same session, once there is a folder");
+  // Closed; purged and made anew by another process; opened again.
+  rmSync(join(root, id), { recursive: true });
+  mkdirSync(join(root, id));
+  writeFileSync(join(root, id, CUT), "written by another process");
+  engine.stateFor(agent());
+  assert.ok(existsSync(mark), "another session object");
+});
+
+test("a folder whose session is no longer remembered, or that cannot be looked at, is not taken for all one's own", () => {
+  const root = join(base, `w${++n}`);
+  const dir = sessionDir(root, "sess-old");
+  mkdirSync(dir, { recursive: true });
+  const theirs = "raw-0123456789abcdef.txt";
+  writeFileSync(join(dir, theirs), "x");
+  writeFileSync(join(dir, `${theirs}.meta.json`), JSON.stringify({ toolCallId: "c", session: "another" }));
+  writeFileSync(join(dir, "source.json"), JSON.stringify({ v: 1, sessionId: "sess-old", root, pending: true }));
+  assert.equal(filesOf(dir)[0].serves(theirs), false);
+  withFs({ statSync: (real) => (path, ...rest) => {
+    if (String(path) === dir) throw refused("EIO");
+    return real(path, ...rest);
+  } }, () => assert.equal(filesOf(dir)[0].serves(theirs), false, "cannot be looked at"));
+  for (let i = 0; i < 2100; i += 1) sessionDir(root, `other-${i}`);
+  assert.equal(filesOf(dir)[0].serves(theirs), false, "forgotten");
+  assert.equal(A.purgeArchive(dir).kept, 2);
+});

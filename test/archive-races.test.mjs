@@ -231,7 +231,7 @@ for (const [name, text] of [["the mixed pids of two older ones", String(DEAD)], 
     comeAndGone(dir);
     assert.equal(ownerState(dir), "uncertain");
     assert.equal(ownerState(dir, { byHand: true }), "uncertain");
-    assert.equal(leftByOldVersion(dir), text === String(DEAD));
+    assert.equal(leftByOldVersion(dir), true);
     // By the same rules as `owner`.
     for (const file of readdirSync(dir)) utimesSync(join(dir, file), 1, 1);
     assert.equal(ownerState(dir), "free");
@@ -385,7 +385,7 @@ test("written in place each time: one record of it", () => {
       claimOwner(dir);
     }
   });
-  assert.deepEqual(oldOnes(dir).map((file) => readFileSync(file, "utf8")).sort(), [String(process.pid), String(DEAD)].sort());
+  assert.deepEqual(oldOnes(dir).map((file) => readFileSync(file, "utf8")).sort(), [`${process.pid}\t`, String(DEAD)].sort());
 });
 
 // ------------------------------------------------------------------ folders taken aside

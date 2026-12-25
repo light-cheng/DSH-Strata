@@ -186,7 +186,7 @@ test("keep days: archived sessions expire like any other, whatever the archive s
   plantEnded("k-archived", 0.01, { daysOld: 10 });
   plantEnded("k-ended", 0.01, { daysOld: 10 });
   plantEnded("k-fresh", 0.01);
-  archiveUpkeep(settings, logger, Date.now());
+  archiveUpkeep(settings, logger, Date.now(), { sessions: { list: () => [] } });
   assert.ok(!existsSync(join(archive, "k-archived")), "an archived session past keep-days is cleaned up");
   assert.ok(!existsSync(join(archive, "k-ended")), "so is a plain ended one");
   assert.ok(existsSync(join(archive, "k-fresh")), "a recent one stays");
@@ -195,7 +195,7 @@ test("keep days: archived sessions expire like any other, whatever the archive s
 
 test("keep days: 0 (default) cleans nothing, archived or not", () => {
   plantEnded("z-old", 0.01, { daysOld: 400 });
-  archiveUpkeep(readSettings({ STRATA_SHADOW_DIR: archive }, {}), { info() {}, warn() {} }, Date.now());
+  archiveUpkeep(readSettings({ STRATA_SHADOW_DIR: archive }, {}), { info() {}, warn() {} }, Date.now(), { sessions: { list: () => [] } });
   assert.ok(existsSync(join(archive, "z-old", "cut-1-0123abcd.txt")));
   rmSync(join(archive, "z-old"), { recursive: true, force: true });
 });

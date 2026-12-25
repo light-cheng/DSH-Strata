@@ -268,7 +268,7 @@ const UPKEEP_MS = 6 * 60 * 60 * 1000;
  * untouched for that many days. Sessions archived in DSH expire like any other:
  * the user who sets keep-days asked for it (only `/strata purge ended` keeps
  * archived sessions). Also removes temp files of exited processes. `ctx`: where
- * DSH's open sessions are read (lib/open-sessions.js).
+ * DSH's open sessions are read (lib/open-sessions.js); without it none expires.
  */
 export function archiveUpkeep(settings = readSettings(), logger = undefined, now = Date.now(), ctx = undefined) {
   const root = archiveRootFor(settings);
@@ -277,7 +277,7 @@ export function archiveUpkeep(settings = readSettings(), logger = undefined, now
   if (settings.archiveKeepDays > 0) {
     // Keeps what DSH has open, and until this process exits what it has had open.
     // When DSH's list cannot be read, the next upkeep does it.
-    const open = ctx ? openSessions(ctx) : { known: true, names: undefined };
+    const open = openSessions(ctx);
     const rows = open.known ? endedArchives(root, { open: open.names, olderThanMs: settings.archiveKeepDays * DAY, now, keepOwnedHere: true }) : [];
     if (rows.length) {
       result.removed = purgeSessions(rows);
