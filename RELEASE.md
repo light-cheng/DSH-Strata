@@ -8,6 +8,98 @@ English is the default; the Chinese version follows below.
 
 Publishing a GitHub release publishes the package to npm automatically (`.github/workflows/release.yml`, trusted publishing with provenance). The release tag must be `v` + the `package.json` version; a prerelease goes to the `next` dist-tag. If the first prerelease publish fails with a dist-tag error, publish normal releases only.
 
+### v0.5.6 — 2026-12-26
+
+A release about keeping what you have and folding at the right time. Archives are no longer deleted for size by default, and cleanups leave alone archives that are still in use. When you delete a session from disk, its archive goes too, after a waiting period. Folding can start at a token count you choose, follows the new model when a session switches model, and no longer starts too late when the fixed overhead is large. **The default archive behaviour changes, and every running DSH should be restarted; read "Upgrading" first.** No files need migrating.
+
+#### Upgrading from 0.5.5
+
+1. **Installed from the plugin marketplace:** the update shows up within a day (the marketplace syncs from npm nightly). To get it right away, uninstall Strata Context and install it again. Other installs: update the package as usual.
+2. **Installed with `github:`:** that way installs unreleased code from `main`. The README's "For developers" section has the steps to switch to the npm package.
+3. **Restart every DSH after upgrading.** A DSH that is still running keeps using 0.5.5 until it restarts, and 0.5.5 follows its old rules:
+   - If 0.5.5 and this version write the same session at the same time, 0.5.5 can still overwrite the newest entries in the session's card index. Search misses those cards until this version saves the session's next card. The full texts are not affected.
+   - 0.5.5 still applies its 128 MB cap to a shared archive folder and does not see every sign that an archive is in use, so it can delete archives this version would keep.
+4. **Archives: the default changed (#39).**
+   - **No 128 MB cap any more.** Up to 0.5.5, once all archives together passed 128 MB, Strata deleted the oldest full-text files of ended sessions. Now nothing is deleted for size unless you set a cap, so the archive folder keeps growing. Above 1 GB in total, the log and `/strata detail` warn; the warning deletes nothing. Files removed by earlier versions do not come back.
+   - **To keep a 128 MB cap,** enter 128 in **Size cap (MB)** on the settings page, or set `STRATA_SHADOW_MAX_MB=128` and restart DSH. The environment variable wins over the page.
+   - **If you already set `STRATA_SHADOW_MAX_MB` or `STRATA_SHADOW_MAX_BYTES`,** your cap still applies, but the full text of sessions archived in DSH is no longer deleted when DSH's archive state can be read. An explicit `0` now means no cap (it used to fall back to 128 MB).
+   - **TUI and headless cannot tell which sessions are archived.** There, a cap from an environment variable may delete the full text of archived sessions, including those of a desktop app that shares the archive folder. A cap from the settings page deletes nothing there and only warns.
+   - **Keep-days covers archived sessions.** The default is still 0 (never delete). If you set a number of days, archives of sessions archived in DSH are deleted too once they expire.
+   - **`/strata purge ended` keeps archived sessions,** and deletes nothing when the archive state cannot be read. To include them, send `/strata purge ended archived`, then `/strata purge ended archived confirm`.
+   - **`/strata purge` no longer ignores extra words.** Only `purge`, `purge ended` and `purge ended archived`, each with an optional `confirm`, are accepted. Anything else shows the usage and deletes nothing.
+5. **New automatic delete: archives follow sessions you delete (#40).**
+   - **What triggers it:** the session's files are gone from DSH's session folder. Archiving a session in DSH does not trigger it.
+   - **When:** after 24 hours for a few sessions, after 7 days when many disappear at once. A session used since DSH started counts as open even after you close it, so its wait begins only after DSH restarts.
+   - **There is no switch to turn it off.** To keep an archive, copy its folder out of the archive folder before deleting the session.
+   - **Archives from 0.5.5 or earlier are left alone at first.** They follow only once the session has been used again and Strata can show that every file in the archive belongs to it. Until then, clean up by hand.
+6. **Cleaning up archives left by 0.5.5 (#45).** The record 0.5.5 leaves of who is using an archive can be wrong, so Strata is careful with it:
+   - **Automatic cleanups** (size cap, keep-days, deleted sessions) wait until the archive has been untouched for 24 hours and the computer has been restarted since. If the record is empty or not readable as a process number, 24 hours are enough.
+   - **`/strata purge ended`, once you confirm it,** does not wait for the restart: 24 untouched hours are normally enough. If a running process might still be using one, it is kept and the reply says so.
+   - **Look at the preview first.** Send `/strata purge ended`: it says how many of the archives come from 0.5.5 or earlier. Then send `/strata purge ended confirm` before restarting DSH. Archives from 0.5.5 that the preview has not counted, or that changed since, are kept.
+   - **Close every DSH still running 0.5.5 before you confirm.** If two of them have the same session open and the one still open has written nothing for over 24 hours, its archive can be deleted, because Strata cannot tell.
+   - Opening the session in this version does not lift these rules; its old archive still has to meet them.
+
+#### Going back to 0.5.5
+
+- **Some archives are not visible to 0.5.5:** folders whose name ends in `-` and 8 or more hex digits, and cards waiting in `cards.json.held-…` files. They stay on disk, apart from what the cap below removes, and this version finds them again. Sessions with ids made by DSH itself keep their usual folder names.
+- **The 128 MB cap comes back,** and 0.5.5 does not read the new **Size cap (MB)** setting. To keep larger archives, set `STRATA_SHADOW_MAX_MB` to a high enough number before you start it; `0` does not work there.
+
+#### What changes for you
+
+**Archives are kept by default (#39)**
+
+- **Optional size cap:** the settings page has a new **Size cap (MB)** field, 0 (no cap) by default. Above 0, when all archives together pass it, the oldest full-text files of ended sessions are deleted. Open sessions, sessions archived in DSH and fold records are kept.
+- **Purge says what it kept:** `/strata purge ended` reports how many archives it kept and why: archived in DSH, archive state not readable, found in use while deleting, or left by an older version. While Strata cannot read from DSH which sessions are open, it deletes nothing and says so.
+
+**Archives follow deleted sessions (#40)**
+
+- **Deleted sessions no longer leave archives behind:** DSH has no delete button, so sessions are deleted by removing their folder, by hand or by a model. Strata checks 30 seconds after start and then every 6 hours. If the session comes back, the wait is cancelled, whichever DSH notices it.
+- **Many at once wait 7 days:** this applies when more than 3 sessions disappear together, or 2–3 that are over 20% of the followed archives. Meanwhile the log and `/strata detail` show how many are gone, the earliest delete date and how to clean up early.
+- **When in doubt, keep:** if the session folder is missing, unreadable or empty, for example because a disk is disconnected, nothing is deleted and the wait pauses. An error in the last check before a delete also keeps the archive. If Strata's own records of the wait are damaged or incomplete, it starts over at 7 days.
+- **Limits:** only DSH's default JSONL session storage is supported; with SQLite this is off. Archives of another `DSH_HOME` or session folder are never touched, nor are DSH's own session files.
+
+**Start folding at a token count (#42, issue #36)**
+
+- **For models that charge more for long requests:** some large-window models bill the whole request at a higher rate once its input passes a fixed length, such as 272K tokens. The settings page has a new **Token cap** switch, off by default. Turning it on fills in 180000, and folding then starts at 180K tokens even on a 1M window.
+- **One number, the rest follows:** with 180K the force line is 216K, and above 234K folds no longer wait for a good cache moment. For models that charge more past 200K, enter 150000. The minimum is 64000. The lower of the percentage and the token line applies, so 200K-window models see no change.
+- **Not a hard limit:** the model is still reminded first, and Cost first folds only at the end of a turn, so one turn that reads a lot can pass the number. `STRATA_AUTO_FOLD_MAX_TOKENS` sets the same cap and wins over the page. No restart is needed for the page.
+
+**Folds start on time (#44)**
+
+- **No more waiting until the force line:** when the system prompt and tools took up a large share of the window, or the window was small, the fold target could end up above the fold line. Nothing folded until the context reached the force line. The target now always stays far enough below the fold line for a fold to be worth it, so folds start earlier and the context peaks lower. Sessions without this problem fold exactly as before.
+- **`/strata detail` and `strata_status` show the target in use.** On a 128K window in Quality first, folds may come more often and be smaller.
+
+**Switching model in a session (#38)**
+
+- **Fold lines follow the new model:** Strata used to keep the first model's context window for the whole session, so after a switch from a 1M to a 200K model it folded far too late. It now looks the window up again whenever the provider or model changes.
+- **When the lookup fails,** the configured default window is used and Strata asks again later. Earlier cards, folds and reminder counts are kept.
+
+**Safer archives when several DSH are open (#41, #43, #45, #46)**
+
+- **An archive in use is not deleted:** a cleanup could take a running session for an ended one, for example when two DSH had it open and one of them exited. Now the archive stays as long as any DSH running this version has the session open. If Strata could not note this down when the session was opened, it tries again the next time the session is used.
+- **Many open sessions are safe too:** with more than 64 sessions open, `/strata purge ended` could delete archives of open ones. Strata now asks DSH which sessions are open, however many there are.
+- **Writing during a cleanup is safe:** if a session is used just as its archive is being removed, the archive is kept, together with what was just written. If deleting has already begun, it stops there and the rest is kept. Cards and folds still lead to the right full text afterwards.
+- **Cards stay in the index:** two DSH running this version take turns when they write the same session, and a card that has to wait is saved in a small file of its own right away, so it survives DSH exiting. Cards that a 0.5.5 still running writes at the same time, or overwrites, are taken back in where possible. A broken index is kept as `cards.json.bad` and rebuilt from the session log as far as possible.
+- **Two sessions no longer share an archive folder:** ids that differ only in special characters, or on some disks only in upper and lower case, used to land in the same folder. The second one now gets a folder of its own. In a folder two sessions already shared, each session sees and deletes only its own files; `/strata purge` says how many it kept because they belong to another session or cannot be told apart. Sessions with ids made by DSH itself were not affected.
+- **Files you may see in the archive folder:** `owner.<number>`, `owner.old-…`, `cards.json.lock`, `cards.json.held-…` and `.purge-…` belong to Strata. Leave them alone; Strata puts them back or removes them itself.
+
+#### Known limits
+
+- **Rare cases that can still lose something:** a card can go missing from search, a saved tool result can become unreadable, or an archive can be cleaned up too early. This mainly happens with a disk error, a DSH killed in the middle of a write or a cleanup, 0.5.5 writing the same session at the same time, or two DSH touching the same archive within the same few milliseconds, even when both run this version. Restart every DSH after upgrading, so that no 0.5.5 is left running.
+- **0.5.5 next to this version:** besides the points under "Upgrading", a write by 0.5.5 at the very moment a cleanup moves the folder fails and is not repeated. Its purge also leaves `cards.json.held-…` files and their folder behind.
+- **Old files with no clear owner:** in a folder two sessions may have shared, tool results saved by 0.5.5 do not say whose they are. They can be read only once DSH has loaded the session they belong to. An archive with files Strata cannot assign is not deleted along with its session; a size cap or keep-days you set, and `/strata purge ended`, still apply to it.
+- **Full or read-only disk:** if a card cannot be saved even as a small file, its index entry stays in memory and is lost when DSH exits. The same goes for a DSH that is killed in the quarter of a second it may wait for the index. The session's next card after a restart restores such entries from the session log.
+- **A cancelled wait can be forgotten:** if a deleted session comes back while neither the archive folder nor Strata's state folder can be written, and this lasts until DSH exits, Strata does not know after the restart that the wait was cancelled.
+
+#### Other changes
+
+- **Test isolation (#37):** `npm test` runs with a temporary `HOME` and `DSH_HOME`, and fails if anything under the real `~/.dsh/strata` changed during the run. This only matters if you develop Strata.
+- **README screenshots:** the settings page screenshots are retaken to show the size cap and the token cap. The status bar screenshots still match and are not retaken.
+
+#### Included PRs
+
+#37 keep `npm test` out of the real `~/.dsh` · #38 re-resolve the context window when the session switches model · #39 keep archives by default; `purge ended` skips archived sessions · #40 archives follow sessions deleted from disk · #41 atomic index writes; an unreadable owner keeps a session's archive · #42 optional token cap on the fold line · #43 concurrent writers of one card index keep every entry · #44 keep the fold target a minimum benefit under the fold line · #45 keep archives that are still in use during cleanups · #46 closer checks before a cleanup deletes, and fewer lost cards next to 0.5.5 · #47 tests no longer depend on process id length and file times
+
 ### v0.5.5 — 2026-12-19
 
 A patch release that fixes four issues reported on DSH 0.3: Strata's tools register again on DSH 0.3, dsh-ops' OPS (PTC) preset and other presets registered at runtime are taken over, turn-end work is no longer skipped when the next message is queued, and the "Context compacted" row and the dock say what they mean. Nothing to migrate: settings and archives stay as they are, and a session switched between presets keeps its earlier cards and folds.
@@ -289,6 +381,98 @@ Verification: 32 unit tests pass; real-model runs with DeepSeek V4.1 Flash recov
 ### 如何发布
 
 在 GitHub 上发布 release，就会自动发布到 npm。具体做法是 `.github/workflows/release.yml` 通过 trusted publishing 发布，并附带 provenance。release 的 tag 必须写成 `v` 加上 `package.json` 里的版本号；如果标成 prerelease，就发到 `next` 这个 dist-tag。如果第一次发 prerelease 失败，而且报错和 dist-tag 有关，以后就只发正式版。
+
+### v0.5.6 — 2026-12-26
+
+这一版重点是两件事：不丢东西，折叠得及时。存档默认不再按总量删除，清理时也不会动还在用的存档。从磁盘上删掉会话后，它的存档过一段等待期也会跟着删。折叠可以从你指定的 token 数开始，会话中途换模型后跟着新模型走，固定开销大时也不再拖到太晚。**存档的默认行为变了，升级后要重启所有 DSH，请先看「从 0.5.5 升级」。** 没有文件需要手动迁移。
+
+#### 从 0.5.5 升级
+
+1. **从插件市场安装的：** 一天内会自动出现更新（市场每晚从 npm 同步）。想马上用，可以卸载 Strata Context 后重新安装。其他安装方式：照常更新包。
+2. **用 `github:` 安装的：** 这种方式会装上 `main` 上还没发版的代码。README 的「开发者用」一节写了改用 npm 包的步骤。
+3. **升级后请重启所有 DSH。** 还在运行的 DSH 在重启前用的仍是 0.5.5，按旧规则做事：
+   - 0.5.5 和新版本同时写同一个会话时，0.5.5 仍可能盖掉卡片索引里最新的几条。新版本给这个会话存下一张卡片之前，搜索找不到它们。原文不受影响。
+   - 0.5.5 仍会对共用的存档目录执行 128 MB 上限，也认不全「这个存档还在用」的标记，所以可能删掉新版本会保留的存档。
+4. **存档：默认行为变了（#39）。**
+   - **不再有 128 MB 上限。** 0.5.5 及以前，所有存档加起来超过 128 MB，Strata 就会删已结束会话里最旧的原文文件。现在不设上限就不会因为总量删文件，所以存档目录会继续增长。总量超过 1 GB 时，日志和 `/strata detail` 会提醒，提醒本身不删文件。以前版本已经删掉的文件不会恢复。
+   - **想继续用 128 MB 上限：** 在设置页的「总量上限（MB）」填 128，或者设环境变量 `STRATA_SHADOW_MAX_MB=128` 并重启 DSH。环境变量优先于设置页。
+   - **已经设了 `STRATA_SHADOW_MAX_MB` 或 `STRATA_SHADOW_MAX_BYTES` 的：** 上限照旧生效，但能读到 DSH 归档状态时，不再删已归档会话的原文。明确写 `0` 现在表示不设上限（以前会退回 128 MB）。
+   - **TUI 和 headless 认不出哪些会话已归档。** 在这些环境里，用环境变量设的上限可能删掉已归档会话的原文，和桌面版共用存档目录时，桌面版的也包括在内。设置页的上限在这些环境里什么都不删，只警告。
+   - **保留天数也管已归档的会话。** 默认仍是 0（从不删除）。设了天数以后，DSH 里已归档的会话，存档到期也会清理。
+   - **`/strata purge ended` 保留已归档的会话，** 读不到归档状态时什么都不删。要连它们一起清理，先发 `/strata purge ended archived`，再发 `/strata purge ended archived confirm`。
+   - **`/strata purge` 不再忽略多打的内容。** 只接受 `purge`、`purge ended`、`purge ended archived`，后面可以加 `confirm`。其他写法只显示用法，不删任何东西。
+5. **新增一种自动删除：删掉会话，存档也跟着删（#40）。**
+   - **什么时候触发：** 会话文件从 DSH 的会话目录里消失。在 DSH 里归档会话不会触发。
+   - **等多久：** 少量会话等 24 小时，一次少很多就等 7 天。DSH 这次启动后用过的会话，关掉了也算打开着，要等 DSH 重启后才开始计时。
+   - **没有关闭开关。** 想留下某个存档，请在删会话之前把它的文件夹从存档目录复制出来。
+   - **0.5.5 及以前的存档暂时不受影响。** 要等会话再次使用，并且 Strata 能确认存档里每个文件都属于它，才会跟着删。在那之前，照旧手动清理。
+6. **清理 0.5.5 留下的存档（#45）。** 0.5.5 记下的「谁在用这个存档」可能不准，所以 Strata 处理得比较谨慎：
+   - **自动清理**（总量上限、保留天数、跟随删除）要等存档 24 小时没动过，并且之后电脑重启过。记录是空的，或内容不是进程号时，满 24 小时就够。
+   - **手动发 `/strata purge ended` 并确认时，** 不用等重启，一般 24 小时没动过就能清。如果可能还有进程在用，会保留并在回复里说明。
+   - **先看提示，再确认。** 先发 `/strata purge ended`，提示会写明其中有几个是 0.5.5 或更早版本留下的；再发 `/strata purge ended confirm`，中间不要重启 DSH。没提示过的，或提示之后有变动的 0.5.5 存档，都会保留。
+   - **确认之前，请先关掉所有还在运行的 0.5.5。** 如果两个 0.5.5 开着同一个会话，而还开着的那个超过 24 小时没写入，它的存档可能被清掉，因为 Strata 分辨不出来。
+   - 用新版本打开过这个会话也一样，它的旧存档仍要满足上面的条件。
+
+#### 退回 0.5.5 时
+
+- **有些存档 0.5.5 看不到：** 名字以 `-` 加 8 位或更多十六进制结尾的文件夹，以及存在 `cards.json.held-…` 小文件里的卡片。它们仍在磁盘上（下面说的上限删掉的除外），换回新版本又能找到。DSH 自己生成的会话 id，文件夹名和以前一样。
+- **128 MB 上限会回来，** 而且 0.5.5 不认新的「总量上限（MB）」设置。想保留更大的存档，请在启动它之前把 `STRATA_SHADOW_MAX_MB` 设得足够大；在 0.5.5 里写 `0` 没有用。
+
+#### 有什么变化
+
+**存档默认保留（#39）**
+
+- **总量上限改成可选：** 设置页新增「总量上限（MB）」，默认 0（不设上限）。大于 0 时，所有存档加起来超过它，会删已结束会话里最旧的原文文件。打开着的会话、DSH 里已归档的会话和折叠记录不删。
+- **清理时说明保留了什么：** `/strata purge ended` 会写明保留了几个存档和原因：DSH 里已归档、读不到归档状态、删除时发现正在使用，或由旧版本留下。读不到 DSH 里开着哪些会话时，什么都不删，并会说明。
+
+**存档跟随会话删除（#40）**
+
+- **删掉的会话不再留下存档：** DSH 没有删除按钮，删会话就是删它的文件夹，自己删或让模型删都一样。Strata 在启动 30 秒后检查一次，之后每 6 小时一次。会话回来了就取消等待，由哪个 DSH 发现都一样。
+- **一次少很多，等 7 天：** 指同时消失超过 3 个，或者 2–3 个且超过跟随存档的 20%。等待期间，日志和 `/strata detail` 会显示几个会话不见了、最早哪天删除，以及怎么提前清理。
+- **拿不准就保留：** 会话目录不存在、不可读或为空时（例如磁盘断开），什么都不删，等待暂停。删除前最后一次检查出错时，存档也会保留。Strata 自己的等待记录损坏或不完整时，按 7 天从头计。
+- **限制：** 只支持 DSH 默认的 JSONL 会话存储，用 SQLite 时不启用。其他 `DSH_HOME` 或会话目录的存档不会动，DSH 自己的会话文件也不会动。
+
+**从指定的 token 数开始折叠（#42，issue #36）**
+
+- **给长请求涨价的模型用：** 有些大窗口模型，一次请求的输入超过固定长度（例如 272K token），整次请求就按更高单价算。设置页新增「折叠上限（按 token 数）」开关，默认关闭。打开时预填 180000，这样 1M 窗口也从 180K 开始折叠。
+- **只填一个数，其余自动推算：** 填 180K 时，强制折叠线是 216K，超过 234K 就不再为了缓存成本而等待。超过 200K 就涨价的模型填 150000。最小 64000。百分比和 token 数取较低的那条线，所以 200K 窗口的模型没有变化。
+- **不是硬上限：** 仍然先提醒模型；成本优先模式只在一轮结束时折叠，一轮里读入很多内容时仍可能越过这个数。环境变量 `STRATA_AUTO_FOLD_MAX_TOKENS` 作用相同，优先于设置页。在设置页改不用重启。
+
+**该折叠时就折叠（#44）**
+
+- **不再拖到强制折叠线：** 系统提示和工具占了窗口很大一部分，或者窗口本来就小时，折叠目标可能高过折叠线，结果要涨到强制折叠线才会折叠。现在目标总是比折叠线低出足够的一段，折一次才划算，所以折叠开始得更早，上下文的最高点更低。没有这个问题的会话，折叠和以前完全一样。
+- **`/strata detail` 和 `strata_status` 显示实际用的目标。** 128K 窗口用质量优先时，折叠可能更频繁，每次折得少一些。
+
+**会话中途换模型（#38）**
+
+- **折叠线跟着新模型走：** 以前 Strata 整个会话都用第一个模型的上下文窗口，从 1M 模型换到 200K 模型后，折叠得太晚。现在只要服务商或模型变了，就重新查询窗口。
+- **查询失败时，** 先用设置里的默认窗口，之后再查。之前的卡片、折叠和提醒计数都保留。
+
+**同时开几个 DSH 时，存档更安全（#41、#43、#45、#46）**
+
+- **还在用的存档不会被删：** 以前清理时可能把运行中的会话当成已结束，例如两个 DSH 开着同一个会话、其中一个退出以后。现在只要还有一个运行新版本的 DSH 开着这个会话，存档就保留。打开会话时没能记下「在用」的，下次用到这个会话时会再记。
+- **开很多会话也不会误删：** 以前同时开着超过 64 个会话时，`/strata purge ended` 可能删掉还开着的会话的存档。现在以 DSH 自己的打开名单为准，开多少个都一样。
+- **清理时正好在写，也会保留：** 正在删某个存档时，会话恰好又被使用，存档会保留，刚写的内容也在。已经开始删的，到此为止，其余保留。之后卡片和折叠仍能找到正确的原文。
+- **卡片留在索引里：** 两个运行新版本的 DSH 写同一个会话时会轮流写；需要等的卡片马上单独存成一个小文件，DSH 退出也不会丢。还在运行的 0.5.5 同时写入或盖掉的卡片，会尽量补回来。损坏的索引保留为 `cards.json.bad`，并尽量从会话日志重建。
+- **两个会话不会再共用一个存档文件夹：** 只差特殊字符的 id，或者在某些磁盘上只差大小写的 id，以前会落到同一个文件夹。现在后来的那个用自己的文件夹。以前已经共用过的文件夹里，每个会话只能看到和删除自己的文件；属于别的会话或分不清归属的，`/strata purge` 会保留，并写明有几个。DSH 自己生成的会话 id 本来就不受影响。
+- **存档目录里可能看到的文件：** `owner.<数字>`、`owner.old-…`、`cards.json.lock`、`cards.json.held-…` 和 `.purge-…` 都是 Strata 的，不要动，它会自己放回或清理。
+
+#### 已知限制
+
+- **极少数情况下仍可能丢东西：** 卡片搜不到、存下的工具结果原文读不出来，或存档被提前清理。主要发生在这几种时候：磁盘报错；DSH 在写入或清理途中被强行结束；0.5.5 正好同时写同一个会话；两个 DSH 在几毫秒之内碰到同一个存档，两个都是新版本也可能。升级后请重启所有 DSH，不要留着 0.5.5 继续运行。
+- **0.5.5 和新版本同时运行：** 除了「从 0.5.5 升级」里写的几点，0.5.5 的写入如果正好碰上清理在移动文件夹，这次写入会失败，也不会重试。由 0.5.5 清理存档时，会留下 `cards.json.held-…` 文件和它们的文件夹。
+- **分不清归属的旧文件：** 两个会话可能共用过的文件夹里，0.5.5 存的工具结果原文没写属于谁，要等 DSH 加载了对应的会话才能读到。存档里有分不清归属的文件时，不会跟着会话删除；你设的总量上限、保留天数和 `/strata purge ended` 对它照常有效。
+- **磁盘写满或只读：** 卡片连小文件都存不下时，它的索引条目只留在内存里，DSH 退出就会丢。写索引最多要等约 0.25 秒，DSH 正好在这时被强行结束也一样。重启后，这个会话写下一张卡片时，会从会话日志补回这些条目。
+- **取消的等待可能被忘记：** 删掉的会话回来时，如果存档目录和 Strata 的状态目录都写不了，并且一直到 DSH 退出都这样，重启后 Strata 就不知道等待已经取消。
+
+#### 其他改动
+
+- **测试隔离（#37）：** `npm test` 在临时的 `HOME` 和 `DSH_HOME` 下运行，运行期间真实的 `~/.dsh/strata` 有任何变化就判失败。只影响 Strata 的开发者。
+- **README 截图：** 设置页截图已重拍，加上了总量上限和按 token 数的折叠上限。状态栏截图仍然准确，不重拍。
+
+#### 包含的 PR
+
+#37 `npm test` 不再写真实的 `~/.dsh` · #38 会话换模型后重新查询上下文窗口 · #39 默认保留存档，`purge ended` 跳过已归档的会话 · #40 从磁盘删掉会话后，存档跟着删 · #41 索引原子写；`owner` 读不出来时保留存档 · #42 折叠线可选 token 上限 · #43 多个进程同时写卡片索引不丢条目 · #44 折叠目标至少比折叠线低一个最小收益 · #45 清理时保留还在用的存档 · #46 清理删除前核对得更严，和 0.5.5 同时运行时少丢卡片 · #47 测试不再依赖进程号长度和文件时间
 
 ### v0.5.5 — 2026-12-19
 
