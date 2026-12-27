@@ -44,7 +44,6 @@ export const PRESET_ENGINE_CONFIG = {
   thresholdRatio: 0.8,
   headroomTokens: 65536,
   retainTokens: 8192,
-  compactionRetries: 0,
 };
 
 const require = createRequire(import.meta.url);
@@ -394,7 +393,7 @@ export default class StrataGate {
       const engine = engineEntry(rewritten);
       if (engine) {
         const config = engine.config || {};
-        ctx.logger?.info?.(`strata: 预设 ${id} 已换包 ${engine.name} thresholdRatio=${config.thresholdRatio} headroomTokens=${config.headroomTokens} retainTokens=${config.retainTokens} compactionRetries=${config.compactionRetries}`);
+        ctx.logger?.info?.(`strata: 预设 ${id} 已换包 ${engine.name} thresholdRatio=${config.thresholdRatio} headroomTokens=${config.headroomTokens} retainTokens=${config.retainTokens}`);
       } else if (!loadable) {
         ctx.logger?.warn?.(`strata: 本会话未接管预设 ${id}，仍用原版压缩。`);
       }

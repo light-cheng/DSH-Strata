@@ -60,7 +60,7 @@ test("ops-ptc preset row: the nested stock engine becomes Strata, every other ro
   const engine = compactionRow(rewritten.config);
   assert.equal(engine.name, OURS);
   assert.equal(engine.id, "compaction-basic");
-  assert.deepEqual(engine.config, { auto: true, thresholdRatio: 0.8, headroomTokens: 65536, retainTokens: 8192, compactionRetries: 0 });
+  assert.deepEqual(engine.config, { auto: true, thresholdRatio: 0.8, headroomTokens: 65536, retainTokens: 8192 });
   assert.deepEqual(rewritten.config.plugins.slice(0, 4), opsSiblings());
   assert.deepEqual(row, before, "the input is not mutated");
 });
