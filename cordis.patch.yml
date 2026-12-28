@@ -12,7 +12,6 @@
         thresholdRatio: 0.8
         headroomTokens: 65536
         retainTokens: 8192
-        compactionRetries: 0
     - id: strata-gate
       name: '@lightcheng/dsh-strata/gate'
     - id: strata-tools

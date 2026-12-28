@@ -40,6 +40,32 @@ function reasonText(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
+const UNKNOWN_CONFIG_KEY_RE = /BasicCompactionConfig:\s*unknown key "([^"]+)"/;
+const MAX_UNKNOWN_KEY_RETRIES = 8;
+
+/**
+ * Construct an engine class while stripping unknown BasicCompactionConfig keys
+ * (e.g. `compactionRetries` removed in DSH 0.4.0-rc.1) from a shallow copy of
+ * `config`, up to 8 retries. Real config errors and unknown keys absent from
+ * `config` still throw.
+ */
+export function constructWithConfigCompat(EngineClass, ctx, config) {
+  const cfg = config && typeof config === "object" && !Array.isArray(config) ? { ...config } : config;
+  for (let attempt = 0; attempt <= MAX_UNKNOWN_KEY_RETRIES; attempt += 1) {
+    try {
+      return new EngineClass(ctx, cfg);
+    } catch (error) {
+      const key = reasonText(error).match(UNKNOWN_CONFIG_KEY_RE)?.[1];
+      if (!key || !cfg || typeof cfg !== "object" || !Object.hasOwn(cfg, key) || attempt === MAX_UNKNOWN_KEY_RETRIES) {
+        throw error;
+      }
+      releaseCompaction(ctx);
+      delete cfg[key];
+      ctx?.logger?.info?.(`strata: ignoring unsupported BasicCompactionConfig key "${key}"`);
+    }
+  }
+}
+
 export function preflightConfig(config = {}) {
   if (!config || typeof config !== "object") return;
   const threshold = config.thresholdRatio;
@@ -131,7 +157,9 @@ export default class StrataEntry {
   static inject = entryInject(Stock, Engine);
   static Config = Stock?.Config || Engine?.Config;
 
-  constructor(ctx, config) {
+  constructor(ctx, config, deps = {}) {
+    const ActiveEngine = deps.Engine === undefined ? Engine : deps.Engine;
+    const ActiveStock = deps.Stock === undefined ? Stock : deps.Stock;
     // Another plugin already provides ctx.compaction: do not provide a second
     // one (cordis would throw) and do not release theirs. Yield quietly-but-loudly.
     const foreign = foreignCompactionOwner(ctx);
@@ -158,9 +186,9 @@ export default class StrataEntry {
         skipStock = true;
       }
     }
-    if (!loadError && !skipStock && !conflicted && Engine) {
+    if (!loadError && !skipStock && !conflicted && ActiveEngine) {
       try {
-        const engine = new Engine(ctx, config);
+        const engine = constructWithConfigCompat(ActiveEngine, ctx, config);
         setTakeover("active");
         return engine;
       } catch (error) {
@@ -170,10 +198,10 @@ export default class StrataEntry {
       }
     }
     cause ??= new Error("strata: engine missing");
-    if (!skipStock && process.env.STRATA_STOCK_FAIL !== "1" && Stock) {
+    if (!skipStock && process.env.STRATA_STOCK_FAIL !== "1" && ActiveStock) {
       try {
         visibleTakeover(ctx, `这一轮用原版压缩。${reasonText(cause)}`);
-        const stock = new Stock(ctx, config);
+        const stock = constructWithConfigCompat(ActiveStock, ctx, config);
         setTakeover("stock", reasonText(cause));
         return stock;
       } catch (error) {

@@ -178,7 +178,7 @@ assert.equal(rewritten.plugins[1].config[0].id, "compaction-basic");
 assert.equal(rewritten.plugins[1].config[0].config.thresholdRatio, 0.8);
 assert.equal(rewritten.plugins[1].config[0].config.headroomTokens, 65536);
 assert.equal(rewritten.plugins[1].config[0].config.retainTokens, 8192);
-assert.equal(rewritten.plugins[1].config[0].config.compactionRetries, 0);
+assert.equal("compactionRetries" in rewritten.plugins[1].config[0].config, false);
 const presetRow = rewritePresetConfig({
   id: "preset-standard",
   config: { id: "standard", plugins: [{ id: "compaction-basic", name: "@deepseek-ai/dsh-compaction-basic" }] },
