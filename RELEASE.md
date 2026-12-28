@@ -8,6 +8,29 @@ English is the default; the Chinese version follows below.
 
 Publishing a GitHub release publishes the package to npm automatically (`.github/workflows/release.yml`, trusted publishing with provenance). The release tag must be `v` + the `package.json` version; a prerelease goes to the `next` dist-tag. If the first prerelease publish fails with a dist-tag error, publish normal releases only.
 
+### v0.5.7 — 2026-12-28
+
+A patch release for DSH `0.4.0-rc.1` and later versions: removes the `<0.4.0-0` upper bound and handles the compaction config change in DSH `0.4.0-rc.1` so both fresh installs and upgrades from `0.5.6` start and take over normally. Settings and archives stay untouched; restart running DSH instances after upgrading.
+
+#### Upgrading from 0.5.6
+
+1. **Installed from the plugin marketplace:** the update shows up within a day (the marketplace syncs from npm nightly). To get it right away, uninstall Strata Context and install it again. Other installs: update the package as usual and restart DSH.
+2. **Installed with `github:`:** that way installs unreleased code from `main`. The README's "For developers" section has the steps to switch to the npm package.
+3. **Old configs carrying `compactionRetries: 0` keep working:** you do not need to edit your DSH profile config by hand.
+
+#### What changes for you
+
+**DSH `0.4.0-rc.1` and later compatibility (#49)**
+
+- **Upper bound `<0.4.0-0` removed:** `engines.dsh` and the three `@deepseek-ai/dsh-*` `peerDependencies` (`@deepseek-ai/dsh-compaction`, `@deepseek-ai/dsh-compaction-basic`, `@deepseek-ai/dsh-llm`) now require `>=0.2.1-rc.5` without `<0.4.0-0`, so Strata installs and runs on DSH `0.4.0-rc.1` and newer releases.
+- **Removed `compactionRetries: 0`:** DSH `0.4.0-rc.1` dropped `compactionRetries` from `BasicCompactionConfig`, which caused startup to fail with an unknown-key error. Strata no longer writes `compactionRetries: 0` in `cordis.patch.yml` or preset engine configs.
+- **Automatic cleanup for leftover config keys:** when constructing the Strata engine or falling back to stock compaction in `shell.js`, if DSH rejects an unknown `BasicCompactionConfig` key, Strata drops that key from a shallow copy of the config and retries (up to 8 times), while still throwing real config errors. Profiles upgraded from `0.5.6` with `compactionRetries: 0` still present stay on `takeover: active`.
+- **Verified on isolated DSH `0.4.0-rc.1`:** both fresh installs and profiles carrying leftover `compactionRetries: 0` pass with `takeover: active`, zero startup errors/warnings, working `/strata detail`, preset takeover, and `slate` / `mem0` linkage.
+
+#### Included PRs
+
+#49 remove `<0.4.0-0` upper bound and adapt `BasicCompactionConfig` for DSH `0.4.0-rc.1`+
+
 ### v0.5.6 — 2026-12-26
 
 A release about keeping what you have and folding at the right time. Archives are no longer deleted for size by default, and cleanups leave alone archives that are still in use. When you delete a session from disk, its archive goes too, after a waiting period. Folding can start at a token count you choose, follows the new model when a session switches model, and no longer starts too late when the fixed overhead is large. **The default archive behaviour changes, and every running DSH should be restarted; read "Upgrading" first.** No files need migrating.
@@ -381,6 +404,29 @@ Verification: 32 unit tests pass; real-model runs with DeepSeek V4.1 Flash recov
 ### 如何发布
 
 在 GitHub 上发布 release，就会自动发布到 npm。具体做法是 `.github/workflows/release.yml` 通过 trusted publishing 发布，并附带 provenance。release 的 tag 必须写成 `v` 加上 `package.json` 里的版本号；如果标成 prerelease，就发到 `next` 这个 dist-tag。如果第一次发 prerelease 失败，而且报错和 dist-tag 有关，以后就只发正式版。
+
+### v0.5.7 — 2026-12-28
+
+补丁版，用来支持 DSH `0.4.0-rc.1` 及后续版本：去掉 `<0.4.0-0` 版本上限，并处理 DSH `0.4.0-rc.1` 的压缩配置改动，确保新装和从 `0.5.6` 升级的旧配置都能正常启动并接管。设置和存档保留不动，升级后重启正在运行的 DSH 即可。
+
+#### 从 0.5.6 升级
+
+1. **从插件市场安装的：** 一天内会自动出现更新（市场每晚从 npm 同步）。想马上用，可以卸载 Strata Context 后重新安装。其他安装方式：照常更新包并重启 DSH。
+2. **用 `github:` 安装的：** 这种方式会装上 `main` 上还没发版的代码。README 的「开发者用」一节写了改用 npm 包的步骤。
+3. **旧配置里带 `compactionRetries: 0` 也能直接用：** 不需要手动修改 DSH profile 配置。
+
+#### 有什么变化
+
+**支持 DSH `0.4.0-rc.1` 及后续版本（#49）**
+
+- **去掉 `<0.4.0-0` 上限：** `engines.dsh` 与 3 条 `@deepseek-ai/dsh-*` `peerDependencies`（`@deepseek-ai/dsh-compaction`、`@deepseek-ai/dsh-compaction-basic`、`@deepseek-ai/dsh-llm`）从 `>=0.2.1-rc.5 <0.4.0-0` 改为 `>=0.2.1-rc.5`，可以在 DSH `0.4.0-rc.1` 及后续版本上安装运行。
+- **移除 `compactionRetries: 0`：** DSH `0.4.0-rc.1` 删掉了 `BasicCompactionConfig` 里的 `compactionRetries`，带着这个键会报未知键并导致启动失败。Strata 的 `cordis.patch.yml` 和预设引擎配置已去掉 `compactionRetries: 0`。
+- **自动剔除旧配置里的未知键重试：** `shell.js` 在构造 Strata 引擎或回退原版压缩时，遇到 `BasicCompactionConfig` 未知键报错，会从配置浅拷贝里剔除该键后重试（最多 8 次），真实的报错仍正常抛出。从 `0.5.6` 升级时配置里还留着 `compactionRetries: 0` 的旧 profile，依然能正常接管（`takeover: active`）。
+- **已在隔离 DSH `0.4.0-rc.1` 实测：** 新装与保留旧配置残留两种场景下均为 `takeover: active`，启动 0 报错/0 警告，`/strata detail`、预设接管和 `slate` / `mem0` 联动均正常。
+
+#### 包含的 PR
+
+#49 去掉 `<0.4.0-0` 上限并兼容 DSH `0.4.0-rc.1` 及后续版本的 `BasicCompactionConfig` 改动
 
 ### v0.5.6 — 2026-12-26
 
